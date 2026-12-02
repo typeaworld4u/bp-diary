@@ -31,7 +31,7 @@ const zh = {
   'home.week': '近 7 天', 'home.weekEmpty': '近 7 天没有记录',
   'home.avgBp': '平均血压', 'home.avgPulse': '平均脉搏', 'home.count': '测量次数',
   'home.recent': '最近记录', 'home.viewAll': '查看全部',
-  'home.scan': '拍照识别',
+  'home.scan': '拍照识别', 'add.label': '添加记录', 'add.album': '从相册选择',
 
   'row.photo': '照片识别', 'row.manual': '手动录入',
 
@@ -160,7 +160,7 @@ const en = {
   'home.week': 'Last 7 days', 'home.weekEmpty': 'No readings in the last 7 days',
   'home.avgBp': 'Avg BP', 'home.avgPulse': 'Avg pulse', 'home.count': 'Readings',
   'home.recent': 'Recent', 'home.viewAll': 'View all',
-  'home.scan': 'Scan photo',
+  'home.scan': 'Scan photo', 'add.label': 'Add reading', 'add.album': 'Choose from Photos',
 
   'row.photo': 'From photo', 'row.manual': 'Manual entry',
 

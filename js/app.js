@@ -80,6 +80,29 @@ function levelMeter(sys, dia) {
   </div>`;
 }
 
+/** 读数卡片：收缩压 / 舒张压 / 脉搏三栏 + 分级刻度条。首页与详情页共用 */
+function readingCard(r, { eyebrow = '', clickable = false } = {}) {
+  const cell = (cls, lab, val, unit) => `<div class="rc-cell ${cls}">
+      <div class="rc-lab">${lab}</div>
+      <div class="rc-num num">${val ?? '—'}</div>
+      <div class="rc-unit">${esc(unit)}</div>
+    </div>`;
+  return `<section class="card rc${clickable ? ' tap' : ''}"${clickable ? ` data-edit="${r.id}" role="button" tabindex="0"` : ''}>
+    <div class="rc-head">
+      <div class="rc-when">${eyebrow ? `<span class="eyebrow">${esc(eyebrow)}</span>` : ''}<span class="rc-time">${esc(dayShort(r.time))} ${fmtTime(r.time)}</span></div>
+      ${badge(r.sys, r.dia)}
+    </div>
+    <div class="rc-grid">
+      ${cell('sys', `<i class="dot sys"></i>${esc(t('sys'))}`, r.sys, t('mmHg'))}
+      ${cell('dia', `<i class="dot dia"></i>${esc(t('dia'))}`, r.dia, t('mmHg'))}
+      ${cell('pulse', `${icon('heart')}${esc(t('detail.pulse'))}`, r.pulse, t('bpm'))}
+    </div>
+    ${levelMeter(r.sys, r.dia)}
+    <div class="meter-ends"><span>${esc(LEVELS[0].label)}</span><span>${esc(LEVELS[LEVELS.length - 1].label)}</span></div>
+    ${clickable && r.note ? `<div class="rc-foot"><span class="rc-note">${esc(r.note)}</span>${icon('chevron')}</div>` : ''}
+  </section>`;
+}
+
 function timeSourceNote(src) {
   return {
     exif: ['ok', t('ts.exif')],
@@ -144,6 +167,8 @@ function go(tab) {
     b.classList.toggle('active', b.dataset.tab === tab);
     b.toggleAttribute('aria-current', b.dataset.tab === tab);
   });
+  $('#addWrap').hidden = tab === 'settings';
+  closeMenus();
   const title = $('#title');
   title.textContent = t('title.' + tab);
   // 首页标题前显示应用图标
@@ -193,30 +218,7 @@ function renderHome() {
   const week = recs.filter((r) => r.time > Date.now() - 7 * 86400e3);
   const ws = stats(week);
   view.innerHTML = `${hint}
-    <section class="card hero">
-      <div class="hero-head">
-        <div>
-          <div class="eyebrow">${esc(t('home.latest'))}</div>
-          <div class="hero-time">${esc(dayShort(last.time))} ${fmtTime(last.time)}</div>
-        </div>
-        ${badge(last.sys, last.dia)}
-      </div>
-      <div class="hero-vals">
-        <div class="hv"><div class="hv-lab"><i class="dot sys"></i>${esc(t('sys'))}</div><div class="hv-num num">${last.sys}</div></div>
-        <div class="hv-sep">/</div>
-        <div class="hv"><div class="hv-lab"><i class="dot dia"></i>${esc(t('dia'))}</div><div class="hv-num num">${last.dia}</div></div>
-        <div class="hv-unit">${t('mmHg')}</div>
-      </div>
-      <div class="hero-foot">
-        <span class="pulse-chip">${icon('heart')}<b class="num">${last.pulse ?? '—'}</b> ${esc(t('bpm'))}</span>
-      </div>
-      ${levelMeter(last.sys, last.dia)}
-    </section>
-
-    <div class="actions">
-      <button class="btn primary" data-act="pick">${icon('camera')}${esc(t('home.scan'))}</button>
-      <button class="btn" data-act="manual">${icon('pencil')}${esc(t('home.manual'))}</button>
-    </div>
+    ${readingCard(last, { eyebrow: t('home.latest'), clickable: true })}
 
     <div class="section-title">${esc(t('home.week'))}</div>
     ${ws ? `<div class="tiles">
@@ -800,22 +802,7 @@ function openDetail(rec) {
       </div>`,
     body: `
       ${rec.thumb ? `<div class="photo-box small"><img src="${rec.thumb}" alt="${esc(t('edit.photoAlt'))}"></div>` : ''}
-      <section class="card hero detail-hero">
-        <div class="hero-head">
-          <div class="hero-time">${esc(dayShort(rec.time))} ${fmtTime(rec.time)}</div>
-          ${badge(rec.sys, rec.dia)}
-        </div>
-        <div class="hero-vals">
-          <div class="hv"><div class="hv-lab"><i class="dot sys"></i>${esc(t('sys'))}</div><div class="hv-num num">${rec.sys}</div></div>
-          <div class="hv-sep">/</div>
-          <div class="hv"><div class="hv-lab"><i class="dot dia"></i>${esc(t('dia'))}</div><div class="hv-num num">${rec.dia}</div></div>
-          <div class="hv-unit">${t('mmHg')}</div>
-        </div>
-        <div class="hero-foot">
-          <span class="pulse-chip">${icon('heart')}<b class="num">${rec.pulse ?? '—'}</b> ${esc(t('bpm'))}</span>
-        </div>
-        ${levelMeter(rec.sys, rec.dia)}
-      </section>
+      ${readingCard(rec)}
       <div class="group detail-info">
         ${row(t('detail.time'), esc(fmtDateTime(rec.time)), 'num')}
         ${tsMsg ? `<div class="item kv-note ${tsCls}">${icon(tsCls === 'ok' ? 'check' : 'alert')}<span>${esc(rec.timeSource === 'exif' ? t('ts.exifEdit') : tsMsg)}</span></div>` : ''}
@@ -827,13 +814,19 @@ function openDetail(rec) {
   });
 }
 
-function toggleMenu(open) {
-  const m = sheet.querySelector('.menu');
-  const b = sheet.querySelector('[data-act="detail-menu"]');
-  if (!m || !b) return;
-  open = open ?? m.hidden;
+function closeMenus() {
+  document.querySelectorAll('.menu').forEach((m) => (m.hidden = true));
+  document.querySelectorAll('[aria-haspopup="menu"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+}
+
+/** 打开/收起按钮旁边的菜单（同一 .menu-wrap 里） */
+function toggleMenuFor(btn) {
+  const m = btn.closest('.menu-wrap')?.querySelector('.menu');
+  if (!m) return;
+  const open = m.hidden;
+  closeMenus();
   m.hidden = !open;
-  b.setAttribute('aria-expanded', String(open));
+  btn.setAttribute('aria-expanded', String(open));
 }
 
 // ---------------------------------------------------------------------------
@@ -887,7 +880,7 @@ async function saveEdit() {
 // 事件
 // ---------------------------------------------------------------------------
 document.addEventListener('click', async (e) => {
-  if (!e.target.closest('.menu-wrap')) toggleMenu(false);
+  if (!e.target.closest('.menu-wrap')) closeMenus();
   const el = e.target.closest('[data-tab],[data-tab-go],[data-act],[data-edit],[data-range],[data-chip],[data-lang]');
   if (!el) return;
   if (el.dataset.tab) return go(el.dataset.tab);
@@ -937,14 +930,17 @@ document.addEventListener('click', async (e) => {
     case 'skip': return advance();
     case 'save-photo': return savePhoto();
     case 'save-edit': return saveEdit();
-    case 'detail-menu': return toggleMenu();
-    case 'detail-edit': toggleMenu(false); return openEditor(current.detail);
+    case 'detail-menu': case 'add-menu': return toggleMenuFor(el);
+    case 'detail-edit': closeMenus(); return openEditor(current.detail);
+    case 'add-scan': closeMenus(); return startScan();
+    case 'add-album': closeMenus(); return $('#filePick').click();
+    case 'add-manual': closeMenus(); return openEditor();
     case 'edit-cancel': {
       const rec = state.records.find((x) => x.id === current?.editing?.id);
       return rec ? openDetail(rec) : closeSheet();
     }
     case 'delete': {
-      toggleMenu(false);
+      closeMenus();
       const id = current?.detail?.id ?? current?.editing?.id;
       if (id && confirm(t('edit.deleteConfirm'))) {
         await db.remove(id); await reload(); closeSheet(); render(); toast(t('deleted'));
@@ -1012,6 +1008,11 @@ $('#camPick').addEventListener('change', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset?.pref && !sheet.contains(e.target)) { prefs.set(e.target.dataset.pref, e.target.checked); toast(t('settings.saved')); }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeMenus();
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.rc.tap')) { e.preventDefault(); e.target.click(); }
 });
 
 window.addEventListener('hashchange', () => {

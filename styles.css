@@ -91,7 +91,7 @@ button { cursor: pointer; }
   backdrop-filter: saturate(1.6) blur(16px);
   -webkit-backdrop-filter: saturate(1.6) blur(16px);
 }
-.topbar h1 { margin: 0 auto; max-width: 600px; font-size: 30px; font-weight: 750; letter-spacing: -.02em; line-height: 1.15; }
+.topbar h1 { margin: 0; min-width: 0; font-size: 30px; font-weight: 750; letter-spacing: -.02em; line-height: 1.15; }
 main { max-width: 640px; margin: 0 auto; padding: 6px 16px 0; }
 
 .card {
@@ -170,30 +170,15 @@ main { max-width: 640px; margin: 0 auto; padding: 6px 16px 0; }
 }
 .pill .ic { width: 17px; height: 17px; }
 .pill:disabled { opacity: .55; }
-.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 6px; }
-.actions .btn { white-space: nowrap; padding: 0 12px; }
 .stack { display: flex; flex-direction: column; gap: 10px; max-width: 320px; margin: 0 auto; }
 .tools { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 14px; }
 .tools .btn { flex: 1; }
 
 /* ---------- 最近一次（首页主卡片） ---------- */
-.hero { padding: 20px 20px 18px; }
-.hero-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .eyebrow { font-size: 13px; font-weight: 600; color: var(--text-3); }
-.hero-time { font-size: 15px; font-weight: 600; color: var(--text-2); margin-top: 1px; }
-.hero-vals { display: flex; align-items: flex-end; gap: 10px; margin: 16px 0 14px; flex-wrap: wrap; }
-.hv-lab { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 2px; }
-.hv-num { font-size: 60px; font-weight: 700; line-height: .95; letter-spacing: -.03em; }
-.hv-sep { font-size: 40px; line-height: 1; color: var(--text-3); font-weight: 300; padding-bottom: 4px; }
-.hv-unit { font-size: 14px; color: var(--text-3); padding-bottom: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
 .dot.sys { background: var(--sys); }
 .dot.dia { background: var(--dia); }
-.hero-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.pulse-chip { display: inline-flex; align-items: center; gap: 6px; background: var(--surface-2); border-radius: 999px; padding: 5px 12px 5px 10px; font-size: 14px; color: var(--text-2); }
-.pulse-chip .ic { width: 16px; height: 16px; color: var(--sys); }
-.pulse-chip b { color: var(--text); font-size: 16px; }
-.hero-level { font-size: 13px; color: var(--text-2); font-weight: 500; }
 .meter { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-top: 12px; }
 .meter .seg { height: 6px; border-radius: 3px; background: currentColor; opacity: .18; }
 .meter .seg.on { opacity: 1; height: 6px; box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px currentColor; }
@@ -460,8 +445,6 @@ table.data th { color: var(--text-3); font-weight: 600; font-size: 12px; }
 .menu button + button { box-shadow: inset 0 1px 0 var(--hairline); }
 @keyframes menu-in { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
 
-.detail-hero { margin-bottom: 12px; }
-.detail-hero .hero-vals { margin-top: 12px; }
 .detail-info .item.kv { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 13px 16px; min-height: 0; }
 .detail-info .kv .k { color: var(--text-2); font-size: 15px; flex: none; }
 .detail-info .kv .v { font-size: 16px; text-align: right; }
@@ -474,6 +457,7 @@ table.data th { color: var(--text-3); font-weight: 600; font-size: 12px; }
 
 /* 首页标题前的应用图标 */
 .topbar h1 { display: flex; align-items: center; gap: 10px; }
+.topbar h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .title-logo { width: 34px; height: 34px; border-radius: 9px; flex: none; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
 
 /* ---------- 应用内相机 ---------- */
@@ -555,3 +539,42 @@ body.cam-open { overflow: hidden; }
 .cam-msg .btn .ic { width: 20px; height: 20px; }
 .cam-msg .btn:not(.primary) { background: rgba(255,255,255,.12); color: #fff; border-color: transparent; }
 .cam-msg .btn.primary { background: #fff; color: #111; }
+
+
+/* ---------- 顶栏右上角 “+” 菜单 ---------- */
+.topbar-in { max-width: 608px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
+.add-btn {
+  width: 38px; height: 38px; border-radius: 50%; border: 0; flex: none; display: grid; place-items: center;
+  background: var(--ink); color: var(--ink-text); box-shadow: 0 2px 8px rgba(0,0,0,.14);
+  transition: transform .15s;
+}
+.add-btn .ic { width: 22px; height: 22px; stroke-width: 2.2; transition: transform .2s; }
+.add-btn:active { transform: scale(.94); }
+.add-btn[aria-expanded="true"] .ic { transform: rotate(45deg); }
+#addWrap[hidden] { display: none; }
+#addWrap .menu { min-width: 196px; top: calc(100% + 8px); }
+
+/* ---------- 读数卡片（首页最近一次 / 详情） ---------- */
+.rc { padding: 18px 18px 16px; margin-bottom: 12px; }
+.rc.tap { cursor: pointer; transition: transform .12s; -webkit-tap-highlight-color: transparent; }
+.rc.tap:active { transform: scale(.99); }
+.rc-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.rc-when { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.rc-when .eyebrow { font-size: 13px; font-weight: 600; color: var(--text-3); }
+.rc-time { font-size: 15px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.rc-grid {
+  display: grid; grid-template-columns: 1fr 1fr 0.86fr; margin: 16px 0 14px;
+}
+.rc-cell { min-width: 0; padding: 0 2px; }
+.rc-cell + .rc-cell { padding-left: 14px; }
+.rc-cell.pulse { border-left: 1px solid var(--hairline); }
+.rc-lab { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.rc-lab .ic { width: 14px; height: 14px; color: var(--sys); stroke-width: 2; }
+.rc-num { font-size: clamp(40px, 12.5vw, 56px); font-weight: 700; line-height: 1.05; letter-spacing: -.035em; margin-top: 4px; }
+.rc-cell.pulse .rc-num { color: var(--text-2); }
+.rc-unit { font-size: 12px; color: var(--text-3); margin-top: 1px; }
+.rc .meter { margin-top: 0; }
+.meter-ends { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); margin-top: 6px; }
+.rc-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hairline); font-size: 14px; color: var(--text-2); }
+.rc-foot .ic { width: 16px; height: 16px; color: var(--text-3); }
+.rc-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
