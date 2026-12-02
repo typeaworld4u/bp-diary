@@ -475,3 +475,83 @@ table.data th { color: var(--text-3); font-weight: 600; font-size: 12px; }
 /* 首页标题前的应用图标 */
 .topbar h1 { display: flex; align-items: center; gap: 10px; }
 .title-logo { width: 34px; height: 34px; border-radius: 9px; flex: none; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+
+/* ---------- 应用内相机 ---------- */
+body.cam-open { overflow: hidden; }
+.cam {
+  position: fixed; inset: 0; z-index: 100; background: #000; color: #fff;
+  display: grid; grid-template-rows: auto 1fr auto; overflow: hidden;
+  -webkit-user-select: none; user-select: none; touch-action: none;
+}
+.cam[hidden] { display: none; }
+.cam .ic { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+.cam-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.cam-flash.on { animation: cam-flash .35s ease-out; }
+@keyframes cam-flash { from { opacity: .85; } to { opacity: 0; } }
+
+.cam-top {
+  position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between;
+  padding: calc(env(safe-area-inset-top) + 10px) 16px 10px;
+  background: linear-gradient(rgba(0,0,0,.55), rgba(0,0,0,0));
+}
+.cam-title { font-size: 16px; font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,.5); }
+.cam-round {
+  width: 40px; height: 40px; border-radius: 50%; border: 0; display: grid; place-items: center;
+  background: rgba(0,0,0,.4); color: #fff; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.cam-round.ghost { visibility: hidden; }
+
+/* 取景框：四角标记 */
+.cam-guide {
+  position: absolute; z-index: 1; left: 50%; top: 46%; transform: translate(-50%, -50%);
+  width: min(68vw, 300px); aspect-ratio: 3 / 4; border-radius: 18px;
+  box-shadow: 0 0 0 100vmax rgba(0,0,0,.28); pointer-events: none;
+}
+.cam-guide[hidden] { display: none; }
+.cam-guide i { position: absolute; width: 30px; height: 30px; border: 3px solid #fff; }
+.cam-guide i:nth-child(1) { left: -2px; top: -2px; border-right: 0; border-bottom: 0; border-top-left-radius: 18px; }
+.cam-guide i:nth-child(2) { right: -2px; top: -2px; border-left: 0; border-bottom: 0; border-top-right-radius: 18px; }
+.cam-guide i:nth-child(3) { left: -2px; bottom: -2px; border-right: 0; border-top: 0; border-bottom-left-radius: 18px; }
+.cam-guide i:nth-child(4) { right: -2px; bottom: -2px; border-left: 0; border-top: 0; border-bottom-right-radius: 18px; }
+.cam-hint {
+  position: absolute; z-index: 2; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 132px);
+  text-align: center; font-size: 14px; line-height: 1.4;
+}
+.cam-hint span, .cam-hint { text-shadow: 0 1px 4px rgba(0,0,0,.7); }
+.cam-hint[hidden] { display: none; }
+
+.cam-bottom {
+  grid-row: 3; position: relative; z-index: 2; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  padding: 18px 28px calc(env(safe-area-inset-bottom) + 22px);
+  background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.6) 40%);
+}
+.cam-album {
+  justify-self: start; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  border: 0; background: none; color: #fff; font: inherit; font-size: 12px; font-weight: 500; padding: 4px;
+}
+.cam-album .ic { width: 46px; height: 46px; padding: 10px; border-radius: 12px; background: rgba(255,255,255,.16); stroke-width: 1.6; }
+.cam-album:active .ic { background: rgba(255,255,255,.3); }
+.cam-album.ghost { visibility: hidden; justify-self: end; }
+.cam-shutter {
+  width: 76px; height: 76px; border-radius: 50%; border: 4px solid #fff; background: transparent; padding: 4px;
+  display: grid; place-items: stretch;
+}
+.cam-shutter span { display: block; border-radius: 50%; background: #fff; transition: transform .12s; }
+.cam-shutter:active span { transform: scale(.88); }
+.cam-shutter:disabled { opacity: .4; }
+
+/* 相机不可用 / 被拒绝 */
+.cam-msg {
+  grid-row: 2; position: relative; z-index: 2; align-self: center; justify-self: center;
+  width: min(100% - 32px, 360px); text-align: center; padding: 22px 20px; border-radius: 20px;
+  background: rgba(40,40,44,.92); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+}
+.cam-msg[hidden] { display: none; }
+.cam-msg p { margin: 8px 0 16px; font-size: 15px; line-height: 1.5; color: rgba(255,255,255,.88); }
+.cam-msg-ic .ic { width: 34px; height: 34px; color: #ffb340; }
+.cam-msg-btns { display: grid; gap: 10px; }
+.cam-msg .btn { justify-content: center; width: 100%; }
+.cam-msg .btn .ic { width: 20px; height: 20px; }
+.cam-msg .btn:not(.primary) { background: rgba(255,255,255,.12); color: #fff; border-color: transparent; }
+.cam-msg .btn.primary { background: #fff; color: #111; }

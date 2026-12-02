@@ -8,6 +8,7 @@ const ASSETS = [
   './styles.css',
   './manifest.webmanifest',
   './js/app.js',
+  './js/camera.js',
   './js/db.js',
   './js/recognizer.js',
   './js/recognize-worker.js',

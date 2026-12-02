@@ -5,6 +5,7 @@ import { loadImage, shrinkImage, imageToData, makeThumb, photoKey, rotateImage }
 import { classify, LEVELS, fmtDate, fmtTime, fmtDateTime, dayTitle, dayShort, toLocalInput, fromLocalInput, stats } from './bp.js';
 import { lineChart } from './chart.js';
 import { t, lang, getLangPref, setLangPref, applyDocument } from './i18n.js';
+import { openCamera } from './camera.js';
 import './version.js';
 
 const { version: APP_VERSION, date: APP_DATE } = self.APP_VERSION;
@@ -82,6 +83,7 @@ function levelMeter(sys, dia) {
 function timeSourceNote(src) {
   return {
     exif: ['ok', t('ts.exif')],
+    camera: ['ok', t('ts.camera')],
     file: ['warn', t('ts.file')],
     now: ['warn', t('ts.now')],
     manual: ['', ''],
@@ -438,6 +440,17 @@ let queue = [];
 let qIndex = 0;
 let current = null;
 
+const cameraShots = new WeakSet();
+
+/** 拍照入口：打开应用内相机（含相册入口） */
+function startScan() {
+  openCamera({
+    onCapture(file) { cameraShots.add(file); startImport([file]); },
+    onAlbum() { $('#filePick').click(); },
+    onSystemCamera() { $('#camPick').click(); },
+  });
+}
+
 async function startImport(files) {
   queue = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name));
   if (!queue.length) return;
@@ -479,7 +492,11 @@ async function processCurrent() {
   try {
     const timing = {}; let t0 = performance.now();
     const lap = (k) => { const n = performance.now(); timing[k] = Math.round(n - t0); t0 = n; };
-    let [{ img, url }, ts, key] = await Promise.all([loadImage(file), readPhotoTime(file), photoKey(file)]);
+    let [{ img, url }, ts, key] = await Promise.all([
+      loadImage(file),
+      cameraShots.has(file) ? { date: new Date(file.lastModified), source: 'camera' } : readPhotoTime(file),
+      photoKey(file),
+    ]);
     const origSize = `${img.naturalWidth}×${img.naturalHeight}`;
     lap('load');
     ({ img, url } = await shrinkImage(img, url, 2048));
@@ -901,7 +918,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   switch (el.dataset.act) {
-    case 'pick': return $('#filePick').click();
+    case 'pick': return startScan();
     case 'manual': return openEditor();
     case 'hide-hint': prefs.set('hideInstallHint', true); return renderHome();
     case 'toggle-table': state.showTable = !state.showTable; return renderTrends();
@@ -987,7 +1004,12 @@ $('#jsonPick').addEventListener('change', (e) => {
   if (f) importJSON(f);
   e.target.value = '';
 });
-$('#btnAdd').addEventListener('click', () => $('#filePick').click());
+$('#btnAdd').addEventListener('click', startScan);
+$('#camPick').addEventListener('change', (e) => {
+  const files = e.target.files;
+  if (files?.length) startImport(files);
+  e.target.value = '';
+});
 document.addEventListener('change', (e) => {
   if (e.target.dataset?.pref && !sheet.contains(e.target)) { prefs.set(e.target.dataset.pref, e.target.checked); toast(t('settings.saved')); }
 });
