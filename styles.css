@@ -578,3 +578,7 @@ body.cam-open { overflow: hidden; }
 .rc-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hairline); font-size: 14px; color: var(--text-2); }
 .rc-foot .ic { width: 16px; height: 16px; color: var(--text-3); }
 .rc-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 隐藏滚动条（仍可正常滑动） */
+html, body, .sheet-body, .sheet { scrollbar-width: none; -ms-overflow-style: none; }
+html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar { display: none; width: 0; height: 0; background: transparent; }
