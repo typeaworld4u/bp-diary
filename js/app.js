@@ -49,6 +49,8 @@ const ICONS = {
   chart: '<path d="M4 19h16"/><path d="M5 15l4-4 4 3 6-7"/>',
   list: '<path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
+  more: '<circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/>',
 };
 const icon = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
@@ -140,7 +142,10 @@ function go(tab) {
     b.classList.toggle('active', b.dataset.tab === tab);
     b.toggleAttribute('aria-current', b.dataset.tab === tab);
   });
-  $('#title').textContent = t('title.' + tab);
+  const title = $('#title');
+  title.textContent = t('title.' + tab);
+  // 首页标题前显示应用图标
+  if (tab === 'home') title.insertAdjacentHTML('afterbegin', '<img class="title-logo" src="icons/icon-192.png" alt="" width="34" height="34">');
   render();
   window.scrollTo(0, 0);
 }
@@ -757,6 +762,64 @@ async function advance() {
 }
 
 // ---------------------------------------------------------------------------
+// 记录详情（只读）；编辑、删除放在右上角菜单里
+// ---------------------------------------------------------------------------
+function openDetail(rec) {
+  current = { detail: rec };
+  openSheet();
+  const c = classify(rec.sys, rec.dia);
+  const [tsCls, tsMsg] = timeSourceNote(rec.timeSource);
+  const rec0 = rec.recognized;
+  const row = (lab, val, extra = '') => `<div class="item kv"><span class="k">${esc(lab)}</span><span class="v ${extra}">${val}</span></div>`;
+  sheetFrame({
+    title: t('detail.title'),
+    left: `<button class="btn ghost" data-act="sheet-cancel">${esc(t('close'))}</button>`,
+    right: `<div class="menu-wrap">
+        <button class="icon-btn" data-act="detail-menu" aria-label="${esc(t('detail.more'))}" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button>
+        <div class="menu" role="menu" hidden>
+          <button role="menuitem" data-act="detail-edit">${icon('pencil')}<span>${esc(t('detail.edit'))}</span></button>
+          <button role="menuitem" class="danger" data-act="delete">${icon('trash')}<span>${esc(t('detail.delete'))}</span></button>
+        </div>
+      </div>`,
+    body: `
+      ${rec.thumb ? `<div class="photo-box small"><img src="${rec.thumb}" alt="${esc(t('edit.photoAlt'))}"></div>` : ''}
+      <section class="card hero detail-hero">
+        <div class="hero-head">
+          <div class="hero-time">${esc(dayShort(rec.time))} ${fmtTime(rec.time)}</div>
+          ${badge(rec.sys, rec.dia)}
+        </div>
+        <div class="hero-vals">
+          <div class="hv"><div class="hv-lab"><i class="dot sys"></i>${esc(t('sys'))}</div><div class="hv-num num">${rec.sys}</div></div>
+          <div class="hv-sep">/</div>
+          <div class="hv"><div class="hv-lab"><i class="dot dia"></i>${esc(t('dia'))}</div><div class="hv-num num">${rec.dia}</div></div>
+          <div class="hv-unit">${t('mmHg')}</div>
+        </div>
+        <div class="hero-foot">
+          <span class="pulse-chip">${icon('heart')}<b class="num">${rec.pulse ?? '—'}</b> ${esc(t('bpm'))}</span>
+        </div>
+        ${levelMeter(rec.sys, rec.dia)}
+      </section>
+      <div class="group detail-info">
+        ${row(t('detail.time'), esc(fmtDateTime(rec.time)), 'num')}
+        ${tsMsg ? `<div class="item kv-note ${tsCls}">${icon(tsCls === 'ok' ? 'check' : 'alert')}<span>${esc(rec.timeSource === 'exif' ? t('ts.exifEdit') : tsMsg)}</span></div>` : ''}
+        ${c ? row(t('detail.level'), esc(c.label)) : ''}
+        ${row(t('detail.source'), esc(rec.source === 'photo' ? t('row.photo') : t('row.manual')))}
+        ${rec0 ? row(t('detail.recognized'), `${rec0.sys ?? '—'}/${rec0.dia ?? '—'} · ${rec0.pulse ?? '—'}`, 'num') : ''}
+        ${rec.note ? row(t('detail.note'), esc(rec.note), 'wrap') : ''}
+      </div>`,
+  });
+}
+
+function toggleMenu(open) {
+  const m = sheet.querySelector('.menu');
+  const b = sheet.querySelector('[data-act="detail-menu"]');
+  if (!m || !b) return;
+  open = open ?? m.hidden;
+  m.hidden = !open;
+  b.setAttribute('aria-expanded', String(open));
+}
+
+// ---------------------------------------------------------------------------
 // 手动录入 / 编辑
 // ---------------------------------------------------------------------------
 function openEditor(rec = null) {
@@ -776,8 +839,8 @@ function openEditor(rec = null) {
       ${r.thumb ? `<div class="photo-box small"><img src="${r.thumb}" alt="${esc(t('edit.photoAlt'))}"></div>` : ''}
       ${rec0 ? `<p class="caption">${esc(t('edit.recognized', { sys: rec0.sys ?? '—', dia: rec0.dia ?? '—', pulse: rec0.pulse ?? '—' }))}</p>` : ''}
       ${fieldsHtml({ sys: r.sys, dia: r.dia, pulse: r.pulse ?? '' })}
-      ${metaFormHtml(r.time, r.note || '', tsNote)}
-      ${isNew ? '' : `<button class="btn danger block" data-act="delete" style="margin-top:8px">${esc(t('edit.delete'))}</button>`}`,
+      ${metaFormHtml(r.time, r.note || '', tsNote)}`,
+    ...(isNew ? {} : { left: `<button class="btn ghost" data-act="edit-cancel">${esc(t('cancel'))}</button>` }),
     foot: `<button class="btn primary" data-act="save-edit">${esc(t('save'))}</button>`,
   });
   if (isNew) setTimeout(() => sheet.querySelector('[data-field="sys"]')?.focus(), 250);
@@ -795,15 +858,19 @@ async function saveEdit() {
   });
   db.requestPersist();
   await reload();
-  closeSheet();
   render();
   toast(t('saved'));
+  // 编辑已有记录：保存后回到详情；新录入：关闭
+  const saved = r.id && state.records.find((x) => x.id === r.id);
+  if (saved) openDetail(saved);
+  else closeSheet();
 }
 
 // ---------------------------------------------------------------------------
 // 事件
 // ---------------------------------------------------------------------------
 document.addEventListener('click', async (e) => {
+  if (!e.target.closest('.menu-wrap')) toggleMenu(false);
   const el = e.target.closest('[data-tab],[data-tab-go],[data-act],[data-edit],[data-range],[data-chip],[data-lang]');
   if (!el) return;
   if (el.dataset.tab) return go(el.dataset.tab);
@@ -814,7 +881,7 @@ document.addEventListener('click', async (e) => {
   }
   if (el.dataset.edit) {
     const rec = state.records.find((r) => r.id === el.dataset.edit);
-    if (rec) openEditor(rec);
+    if (rec) openDetail(rec);
     return;
   }
   if (el.dataset.range != null) {
@@ -853,11 +920,20 @@ document.addEventListener('click', async (e) => {
     case 'skip': return advance();
     case 'save-photo': return savePhoto();
     case 'save-edit': return saveEdit();
-    case 'delete':
-      if (confirm(t('edit.deleteConfirm'))) {
-        await db.remove(current.editing.id); await reload(); closeSheet(); render(); toast(t('deleted'));
+    case 'detail-menu': return toggleMenu();
+    case 'detail-edit': toggleMenu(false); return openEditor(current.detail);
+    case 'edit-cancel': {
+      const rec = state.records.find((x) => x.id === current?.editing?.id);
+      return rec ? openDetail(rec) : closeSheet();
+    }
+    case 'delete': {
+      toggleMenu(false);
+      const id = current?.detail?.id ?? current?.editing?.id;
+      if (id && confirm(t('edit.deleteConfirm'))) {
+        await db.remove(id); await reload(); closeSheet(); render(); toast(t('deleted'));
       }
       return;
+    }
     case 'rotate':
       el.disabled = true;
       el.lastChild.textContent = t('review.rotating');

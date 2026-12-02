@@ -106,6 +106,9 @@ const zh = {
   'edit.recognized': '识别结果：{sys}/{dia}，脉搏 {pulse}',
   'edit.delete': '删除这条记录', 'edit.deleteConfirm': '删除这条记录？',
   'edit.photoAlt': '原始照片',
+  'detail.title': '记录详情', 'detail.more': '更多操作', 'detail.edit': '编辑', 'detail.delete': '删除',
+  'detail.time': '测量时间', 'detail.source': '来源', 'detail.note': '备注', 'detail.recognized': '识别结果',
+  'detail.pulse': '脉搏', 'detail.level': '分级',
   chips: ['晨起', '睡前', '服药前', '服药后', '运动后', '饭后'],
   noteSep: '，',
 
@@ -227,6 +230,9 @@ const en = {
   'edit.recognized': 'Scanned: {sys}/{dia}, pulse {pulse}',
   'edit.delete': 'Delete this record', 'edit.deleteConfirm': 'Delete this record?',
   'edit.photoAlt': 'Original photo',
+  'detail.title': 'Reading', 'detail.more': 'More actions', 'detail.edit': 'Edit', 'detail.delete': 'Delete',
+  'detail.time': 'Measured at', 'detail.source': 'Source', 'detail.note': 'Note', 'detail.recognized': 'Scanned as',
+  'detail.pulse': 'Pulse', 'detail.level': 'Level',
   chips: ['Morning', 'Bedtime', 'Before meds', 'After meds', 'After exercise', 'After meal'],
   noteSep: ', ',
 

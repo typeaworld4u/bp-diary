@@ -437,3 +437,41 @@ table.data th { color: var(--text-3); font-weight: 600; font-size: 12px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- 记录详情（只读）与右上角菜单 ---------- */
+.menu-wrap { position: relative; }
+.sheet-head .icon-btn { width: 40px; height: 40px; color: var(--text); border-radius: 12px; }
+.sheet-head .icon-btn .ic { width: 22px; height: 22px; }
+.sheet-head .icon-btn[aria-expanded="true"], .sheet-head .icon-btn:active { background: var(--surface-2); }
+.menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 168px;
+  background: var(--surface); border: 1px solid var(--hairline); border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.16), 0 2px 6px rgba(0,0,0,.08); padding: 4px; overflow: hidden;
+  animation: menu-in .14s ease-out; transform-origin: top right;
+}
+.menu[hidden] { display: none; }
+.menu button {
+  display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; color: var(--text);
+  font: inherit; font-size: 16px; text-align: left; padding: 11px 12px; border-radius: 10px; min-height: 44px;
+}
+.menu button .ic { width: 19px; height: 19px; color: var(--text-2); }
+.menu button:active { background: var(--surface-2); }
+.menu button.danger, .menu button.danger .ic { color: var(--critical); }
+.menu button + button { box-shadow: inset 0 1px 0 var(--hairline); }
+@keyframes menu-in { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
+
+.detail-hero { margin-bottom: 12px; }
+.detail-hero .hero-vals { margin-top: 12px; }
+.detail-info .item.kv { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 13px 16px; min-height: 0; }
+.detail-info .kv .k { color: var(--text-2); font-size: 15px; flex: none; }
+.detail-info .kv .v { font-size: 16px; text-align: right; }
+.detail-info .kv .v.wrap { white-space: pre-wrap; word-break: break-word; }
+.detail-info .kv-note { display: flex; justify-content: flex-start; align-items: center; gap: 6px; font-size: 13px; padding: 0 16px 10px; margin-top: -6px; min-height: 0; }
+.detail-info .kv-note::before { display: none; }
+.detail-info .kv-note .ic { width: 15px; height: 15px; }
+.detail-info .kv-note.ok { color: var(--good); }
+.detail-info .kv-note.warn { color: var(--warning); }
+
+/* 首页标题前的应用图标 */
+.topbar h1 { display: flex; align-items: center; gap: 10px; }
+.title-logo { width: 34px; height: 34px; border-radius: 9px; flex: none; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
