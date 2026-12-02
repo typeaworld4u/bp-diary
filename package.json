@@ -1,0 +1,13 @@
+{
+  "name": "bp-diary",
+  "version": "0.4.2",
+  "private": true,
+  "type": "module",
+  "description": "血压日记：拍照自动识别血压计读数的纯前端 PWA",
+  "scripts": {
+    "serve": "python3 -m http.server 5173",
+    "test": "node tests/recognizer.test.mjs 200",
+    "sample": "node tests/make-sample.mjs",
+    "icons": "node scripts/make-icons.mjs"
+  }
+}

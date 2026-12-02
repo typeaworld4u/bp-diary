@@ -1,0 +1,4 @@
+tests/out/
+tests/real/
+.claude/
+.DS_Store

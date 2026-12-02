@@ -1,0 +1,952 @@
+import * as db from './db.js';
+import { recognize, LIMITS } from './recognizer.js';
+import { readPhotoTime } from './exif.js';
+import { loadImage, shrinkImage, imageToData, makeThumb, photoKey, rotateImage } from './image.js';
+import { classify, LEVELS, fmtDate, fmtTime, fmtDateTime, dayTitle, dayShort, toLocalInput, fromLocalInput, stats } from './bp.js';
+import { lineChart } from './chart.js';
+import { t, lang, getLangPref, setLangPref, applyDocument } from './i18n.js';
+import './version.js';
+
+const { version: APP_VERSION, date: APP_DATE } = self.APP_VERSION;
+
+// ---------------------------------------------------------------------------
+// 状态 & 工具
+// ---------------------------------------------------------------------------
+const $ = (s, root = document) => root.querySelector(s);
+const view = $('#view');
+const sheet = $('#sheet');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const prefs = {
+  get(k, d) { try { const v = localStorage.getItem('bp.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('bp.' + k, JSON.stringify(v)); } catch {} },
+};
+
+const state = {
+  tab: 'home',
+  records: [],
+  range: prefs.get('range', 30),
+  showTable: false,
+};
+
+const TABS = ['home', 'history', 'trends', 'settings'];
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+/** 线性图标（24×24，描边） */
+const ICONS = {
+  camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
+  pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>',
+  heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
+  rotate: '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>',
+  crop: '<path d="M7 3v14h14"/><path d="M3 7h14v14"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>',
+  alert: '<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4.5M12 17.5v.01"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  phone: '<rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/>',
+  chart: '<path d="M4 19h16"/><path d="M5 15l4-4 4 3 6-7"/>',
+  list: '<path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
+};
+const icon = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
+let toastTimer;
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), 2400);
+}
+
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+
+function badge(sys, dia) {
+  const c = classify(sys, dia);
+  return c ? `<span class="badge tone-${c.tone}">${esc(c.label)}</span>` : '';
+}
+
+/** 分级刻度条：6 段，当前所在分级高亮 */
+function levelMeter(sys, dia) {
+  const c = classify(sys, dia);
+  if (!c) return '';
+  return `<div class="meter" role="img" aria-label="${esc(c.label)}">
+    ${LEVELS.map((L) => `<span class="seg tone-${L.tone}${L.key === c.key ? ' on' : ''}"></span>`).join('')}
+  </div>`;
+}
+
+function timeSourceNote(src) {
+  return {
+    exif: ['ok', t('ts.exif')],
+    file: ['warn', t('ts.file')],
+    now: ['warn', t('ts.now')],
+    manual: ['', ''],
+  }[src] || ['', ''];
+}
+
+const errText = (e) => (e?.code ? t(e.code) : e?.message || String(e));
+
+async function reload() {
+  state.records = await db.getAll();
+}
+
+// ---------------------------------------------------------------------------
+// 识别：优先放到后台线程（Web Worker），不支持时退回主线程
+// ---------------------------------------------------------------------------
+let worker = null, workerSeq = 0;
+const workerJobs = new Map();
+function getWorker() {
+  if (worker !== null) return worker;
+  try {
+    worker = new Worker(new URL('./recognize-worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = (e) => {
+      const job = workerJobs.get(e.data.id);
+      if (!job) return;
+      workerJobs.delete(e.data.id);
+      e.data.error ? job.reject(new Error(e.data.error)) : job.resolve(e.data.res);
+    };
+    worker.onerror = (e) => {
+      // 模块加载失败等：改用主线程，并把等待中的任务在主线程重跑
+      console.warn('recognize worker unavailable, falling back to main thread', e.message);
+      worker = false;
+      for (const job of workerJobs.values()) job.fallback();
+      workerJobs.clear();
+    };
+  } catch {
+    worker = false;
+  }
+  return worker;
+}
+function recognizeAsync(data, opts) {
+  const w = getWorker();
+  const local = () => new Promise((r) => setTimeout(r, 30)).then(() => recognize(data, opts));
+  if (!w) return local();
+  return new Promise((resolve, reject) => {
+    const id = ++workerSeq;
+    workerJobs.set(id, { resolve, reject, fallback: () => local().then(resolve, reject) });
+    w.postMessage({ id, img: { width: data.width, height: data.height, data: data.data }, opts });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 路由
+// ---------------------------------------------------------------------------
+function go(tab) {
+  state.tab = tab;
+  if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
+  document.querySelectorAll('.tabbar [data-tab]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+    b.toggleAttribute('aria-current', b.dataset.tab === tab);
+  });
+  $('#title').textContent = t('title.' + tab);
+  render();
+  window.scrollTo(0, 0);
+}
+
+function render() {
+  ({ home: renderHome, history: renderHistory, trends: renderTrends, settings: renderSettings })[state.tab]();
+}
+
+// ---------------------------------------------------------------------------
+// 概览
+// ---------------------------------------------------------------------------
+function emptyState(iconName, title, desc, extra = '') {
+  return `<div class="card empty">
+    <div class="empty-ic">${icon(iconName)}</div>
+    <h3>${esc(title)}</h3><p>${esc(desc)}</p>${extra}
+  </div>`;
+}
+
+function renderHome() {
+  const recs = state.records;
+  const hintIOS = isIOS && !isStandalone && !prefs.get('hideInstallHint', false);
+  const hint = hintIOS
+    ? `<div class="hint">${icon('phone')}<div>${esc(t('home.installHint'))}</div><button class="icon-btn" data-act="hide-hint" aria-label="${esc(t('close'))}">${icon('close')}</button></div>`
+    : '';
+  if (!recs.length) {
+    view.innerHTML = `${hint}
+      ${emptyState('camera', t('home.emptyTitle'), t('home.emptyDesc'), `
+        <div class="stack">
+          <button class="btn primary" data-act="pick">${icon('camera')}${esc(t('home.pick'))}</button>
+          <button class="btn" data-act="manual">${icon('pencil')}${esc(t('home.manual'))}</button>
+        </div>`)}
+      <div class="section-title">${esc(t('home.tipsTitle'))}</div>
+      <div class="card tips">
+        <ol>
+          <li>${esc(t('home.tip1'))}</li>
+          <li>${esc(t('home.tip2'))}</li>
+          <li>${esc(t('home.tip3'))}</li>
+        </ol>
+      </div>`;
+    return;
+  }
+  const last = recs[0];
+  const week = recs.filter((r) => r.time > Date.now() - 7 * 86400e3);
+  const ws = stats(week);
+  view.innerHTML = `${hint}
+    <section class="card hero">
+      <div class="hero-head">
+        <div>
+          <div class="eyebrow">${esc(t('home.latest'))}</div>
+          <div class="hero-time">${esc(dayShort(last.time))} ${fmtTime(last.time)}</div>
+        </div>
+        ${badge(last.sys, last.dia)}
+      </div>
+      <div class="hero-vals">
+        <div class="hv"><div class="hv-lab"><i class="dot sys"></i>${esc(t('sys'))}</div><div class="hv-num num">${last.sys}</div></div>
+        <div class="hv-sep">/</div>
+        <div class="hv"><div class="hv-lab"><i class="dot dia"></i>${esc(t('dia'))}</div><div class="hv-num num">${last.dia}</div></div>
+        <div class="hv-unit">${t('mmHg')}</div>
+      </div>
+      <div class="hero-foot">
+        <span class="pulse-chip">${icon('heart')}<b class="num">${last.pulse ?? '—'}</b> ${esc(t('bpm'))}</span>
+      </div>
+      ${levelMeter(last.sys, last.dia)}
+    </section>
+
+    <div class="actions">
+      <button class="btn primary" data-act="pick">${icon('camera')}${esc(t('home.scan'))}</button>
+      <button class="btn" data-act="manual">${icon('pencil')}${esc(t('home.manual'))}</button>
+    </div>
+
+    <div class="section-title">${esc(t('home.week'))}</div>
+    ${ws ? `<div class="tiles">
+      <div class="tile"><div class="tile-lab">${esc(t('home.avgBp'))}</div><div class="tile-val num">${ws.sys}<span class="slash">/</span>${ws.dia}</div><div class="tile-unit">${t('mmHg')}</div></div>
+      <div class="tile"><div class="tile-lab">${esc(t('home.avgPulse'))}</div><div class="tile-val num">${ws.pulse ?? '—'}</div><div class="tile-unit">${esc(t('bpm'))}</div></div>
+      <div class="tile"><div class="tile-lab">${esc(t('home.count'))}</div><div class="tile-val num">${ws.count}</div><div class="tile-unit">${esc(t('times')) || '&nbsp;'}</div></div>
+    </div>` : `<div class="card muted small">${esc(t('home.weekEmpty'))}</div>`}
+
+    <div class="section-title row-title"><span>${esc(t('home.recent'))}</span>${recs.length > 5 ? `<button class="link" data-tab-go="history">${esc(t('home.viewAll'))}${icon('chevron')}</button>` : ''}</div>
+    <div class="list">${recs.slice(0, 5).map(rowHtml).join('')}</div>`;
+}
+
+function rowHtml(r) {
+  const c = classify(r.sys, r.dia);
+  const thumb = r.thumb ? `<img class="thumb" src="${r.thumb}" alt="">` : `<div class="thumb ph">${icon('pencil')}</div>`;
+  const sub = r.note || (r.source === 'photo' ? t('row.photo') : t('row.manual'));
+  return `<button class="row" data-edit="${r.id}">
+    <span class="lvl tone-${c?.tone || 'info'}"></span>
+    ${thumb}
+    <div class="main">
+      <div class="vals num">${r.sys}<span class="slash">/</span>${r.dia}${r.pulse ? `<span class="pv">${icon('heart')}${r.pulse}</span>` : ''}</div>
+      <div class="sub">${esc(sub)}</div>
+    </div>
+    <div class="side"><span class="time num">${fmtTime(r.time)}</span>${badge(r.sys, r.dia)}</div>
+  </button>`;
+}
+
+// ---------------------------------------------------------------------------
+// 历史记录
+// ---------------------------------------------------------------------------
+function renderHistory() {
+  const recs = state.records;
+  if (!recs.length) {
+    view.innerHTML = emptyState('list', t('history.emptyTitle'), t('history.emptyDesc'));
+    return;
+  }
+  const groups = new Map();
+  for (const r of recs) {
+    const k = fmtDate(r.time);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
+  }
+  view.innerHTML = [...groups.values()]
+    .map((list) => `<div class="section-title">${esc(dayTitle(list[0].time))}</div><div class="list">${list.map(rowHtml).join('')}</div>`)
+    .join('');
+}
+
+// ---------------------------------------------------------------------------
+// 趋势
+// ---------------------------------------------------------------------------
+const rangeSince = () => (state.range ? Date.now() - state.range * 86400e3 : 0);
+
+function renderTrends() {
+  const ranges = [[7, 'trends.range7'], [30, 'trends.range30'], [90, 'trends.range90'], [0, 'trends.rangeAll']];
+  const recs = state.records.filter((r) => r.time >= rangeSince());
+  const st = stats(recs);
+  const seg = `<div class="segmented" role="tablist">${ranges.map(([v, k]) => `<button role="tab" data-range="${v}" class="${state.range === v ? 'active' : ''}" aria-selected="${state.range === v}">${esc(t(k))}</button>`).join('')}</div>`;
+  if (!st) {
+    view.innerHTML = `${seg}${emptyState('chart', t('trends.emptyTitle'), t('trends.emptyDesc'))}`;
+    return;
+  }
+  const dist = LEVELS.map((L) => ({ L, n: recs.filter((r) => classify(r.sys, r.dia)?.key === L.key).length })).filter((d) => d.n);
+  const stat = (label, value, hint = '') => `<div class="tile"><div class="tile-lab">${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</div><div class="tile-val num">${value}</div></div>`;
+  view.innerHTML = `${seg}
+    <div class="card">
+      <div class="card-head"><h2>${esc(t('trends.bpChart'))}</h2><span class="unit">${t('mmHg')}</span></div>
+      <div class="legend">
+        <span><i style="background:var(--sys)"></i>${esc(t('sys'))}</span>
+        <span><i style="background:var(--dia)"></i>${esc(t('dia'))}</span>
+        <span><i class="dash"></i>${esc(t('trends.ref'))}</span>
+      </div>
+      <div id="bpChart"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>${esc(t('trends.pulseChart'))}</h2><span class="unit">${esc(t('bpm'))}</span></div>
+      <div id="pulseChart"></div>
+    </div>
+    <div class="section-title">${esc(t('trends.stats'))}</div>
+    <div class="tiles two">
+      ${stat(t('home.avgBp'), `${st.sys}<span class="slash">/</span>${st.dia}`)}
+      ${stat(t('home.avgPulse'), st.pulse ?? '—')}
+      ${stat(t('trends.sysRange'), `${st.sysMin}–${st.sysMax}`)}
+      ${stat(t('trends.diaRange'), `${st.diaMin}–${st.diaMax}`)}
+      ${stat(t('trends.morning'), st.morning ? `${st.morning.sys}<span class="slash">/</span>${st.morning.dia}` : '—', t('trends.morningHint'))}
+      ${stat(t('trends.evening'), st.evening ? `${st.evening.sys}<span class="slash">/</span>${st.evening.dia}` : '—', t('trends.eveningHint'))}
+      ${stat(t('trends.overRate'), `${st.overRate}<small>%</small>`)}
+      ${stat(t('home.count'), st.count)}
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>${esc(t('trends.dist'))}</h2></div>
+      <div class="dist">${dist.map(({ L, n }) => `<div class="dist-row"><span class="dist-lab">${esc(L.label)}</span><div class="dist-bar tone-${L.tone}"><div style="width:${Math.max(2, (n / st.count) * 100)}%"></div></div><span class="n num">${n}</span></div>`).join('')}</div>
+      <p class="footnote">${esc(t('trends.distNote'))}</p>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>${esc(t('trends.table'))}</h2><button class="link" data-act="toggle-table">${esc(t(state.showTable ? 'trends.collapse' : 'trends.expand'))}</button></div>
+      ${state.showTable ? `<div class="table-wrap"><table class="data"><thead><tr><th>${esc(t('trends.time'))}</th><th>${esc(t('sysShort'))}</th><th>${esc(t('diaShort'))}</th><th>${esc(t('pulse'))}</th></tr></thead><tbody>
+        ${recs.map((r) => `<tr><td>${fmtDateTime(r.time)}</td><td>${r.sys}</td><td>${r.dia}</td><td>${r.pulse ?? '—'}</td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+    </div>`;
+  drawCharts(recs);
+}
+
+function drawCharts(recs) {
+  const css = getComputedStyle(document.documentElement);
+  const sysC = css.getPropertyValue('--sys').trim(), diaC = css.getPropertyValue('--dia').trim(), pC = css.getPropertyValue('--pulse').trim();
+  const bp = $('#bpChart'), pc = $('#pulseChart');
+  if (bp) lineChart(bp, {
+    data: recs,
+    series: [{ key: 'sys', label: t('sys'), color: sysC }, { key: 'dia', label: t('dia'), color: diaC }],
+    refs: [{ value: 135, label: '135' }, { value: 85, label: '85' }],
+    unit: t('mmHg'), height: 230,
+  });
+  if (pc) lineChart(pc, { data: recs, series: [{ key: 'pulse', label: t('pulse'), color: pC }], unit: t('bpm'), height: 150, step: 10 });
+}
+
+// ---------------------------------------------------------------------------
+// 设置
+// ---------------------------------------------------------------------------
+async function renderSettings() {
+  let persisted = null;
+  try { persisted = await navigator.storage?.persisted?.(); } catch {}
+  const debug = prefs.get('debug', false);
+  const lp = getLangPref();
+  const langs = [['auto', t('settings.langAuto')], ['zh', '中文'], ['en', 'English']];
+  const storage = persisted ? ['ok', t('settings.persisted')] : isStandalone ? ['ok', t('settings.standalone')] : ['warn', t('settings.volatile')];
+  view.innerHTML = `
+    <div class="section-title">${esc(t('settings.language'))}</div>
+    <div class="segmented lang" role="radiogroup" aria-label="${esc(t('settings.language'))}">
+      ${langs.map(([v, l]) => `<button role="radio" data-lang="${v}" class="${lp === v ? 'active' : ''}" aria-checked="${lp === v}">${esc(l)}</button>`).join('')}
+    </div>
+
+    <div class="section-title">${esc(t('settings.data'))}</div>
+    <div class="group">
+      <div class="item"><div class="item-main"><div>${esc(t('settings.recordCount', { n: state.records.length }))}</div><div class="desc">${esc(t('settings.localOnly'))}</div></div></div>
+      <button class="item tap" data-act="export-csv"><span>${esc(t('settings.exportCsv'))}</span>${icon('chevron', 'chev')}</button>
+      <button class="item tap" data-act="export-json"><span>${esc(t('settings.backup'))}</span>${icon('chevron', 'chev')}</button>
+      <button class="item tap" data-act="import-json"><span>${esc(t('settings.restore'))}</span>${icon('chevron', 'chev')}</button>
+      <button class="item tap danger" data-act="clear"><span>${esc(t('settings.clear'))}</span></button>
+    </div>
+
+    <div class="section-title">${esc(t('settings.install'))}</div>
+    <div class="group">
+      <div class="item"><div class="item-main"><div>${esc(t('settings.storage'))}</div><div class="desc status ${storage[0]}">${esc(storage[1])}</div></div></div>
+      <div class="item prose"><p>${esc(isIOS ? t('settings.installIOS') : t('settings.installOther'))}</p><p>${esc(t('settings.backupTip'))}</p></div>
+    </div>
+
+    <div class="section-title">${esc(t('settings.recognition'))}</div>
+    <div class="group">
+      <label class="item">
+        <div class="item-main"><div>${esc(t('settings.debug'))}</div><div class="desc">${esc(t('settings.debugDesc'))}</div></div>
+        <span class="switch"><input type="checkbox" data-pref="debug" ${debug ? 'checked' : ''}><span></span></span>
+      </label>
+      <div class="item prose"><p>${esc(t('settings.recogNote'))}</p></div>
+    </div>
+
+    <div class="section-title">${esc(t('settings.levels'))}</div>
+    <div class="group">
+      <div class="item prose"><p>${esc(t('settings.levelsOffice'))}</p><p>${esc(t('settings.levelsHome'))}</p></div>
+    </div>
+
+    <div class="section-title">${esc(t('settings.about'))}</div>
+    <div class="group">
+      <div class="item"><div class="item-main"><div>${esc(t('settings.version'))}</div><div class="desc">${esc(t('settings.updated', { date: APP_DATE }))}</div></div><span class="muted num">v${APP_VERSION}</span></div>
+    </div>
+    <p class="colophon">${esc(t('appName'))} · ${esc(t('settings.localOnly'))}</p>`;
+}
+
+// ---------------------------------------------------------------------------
+// 导入 / 导出
+// ---------------------------------------------------------------------------
+async function saveFile(name, blob) {
+  const file = new File([blob], name, { type: blob.type });
+  if (isIOS && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+function exportCSV() {
+  const recs = [...state.records].sort((a, b) => a.time - b.time);
+  const q = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const head = ['csv.date', 'csv.time', 'csv.sys', 'csv.dia', 'csv.pulse', 'csv.level', 'csv.note', 'csv.source'].map((k) => q(t(k)));
+  const lines = [head.join(',')];
+  for (const r of recs) {
+    lines.push([fmtDate(r.time), fmtTime(r.time), r.sys, r.dia, r.pulse ?? '', q(classify(r.sys, r.dia)?.label ?? ''), q(r.note), q(r.source === 'photo' ? t('row.photo') : t('csv.manual'))].join(','));
+  }
+  saveFile(t('file.csv', { date: fmtDate(Date.now()) }), new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+}
+
+function exportJSON() {
+  const payload = { app: 'bp-diary', version: 1, exportedAt: new Date().toISOString(), records: state.records };
+  saveFile(t('file.json', { date: fmtDate(Date.now()) }), new Blob([JSON.stringify(payload)], { type: 'application/json' }));
+}
+
+async function importJSON(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    const list = Array.isArray(data) ? data : data.records;
+    if (!Array.isArray(list)) throw new Error(t('import.badFormat'));
+    const valid = list.filter((r) => r && Number.isFinite(r.time) && Number.isFinite(r.sys) && Number.isFinite(r.dia));
+    if (!valid.length) throw new Error(t('import.none'));
+    if (!confirm(t('import.confirm', { n: valid.length }))) return;
+    await db.bulkPut(valid);
+    await reload();
+    render();
+    toast(t('import.done', { n: valid.length }));
+  } catch (e) {
+    alert(t('import.failed', { msg: e.message }));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 拍照识别流程
+// ---------------------------------------------------------------------------
+let queue = [];
+let qIndex = 0;
+let current = null;
+
+async function startImport(files) {
+  queue = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name));
+  if (!queue.length) return;
+  qIndex = 0;
+  openSheet();
+  await processCurrent();
+}
+
+function openSheet() {
+  sheet.hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+
+function closeSheet() {
+  sheet.hidden = true;
+  sheet.innerHTML = '';
+  document.body.style.overflow = '';
+  if (current?.url) URL.revokeObjectURL(current.url);
+  current = null;
+  queue = [];
+}
+
+function sheetFrame({ title, left = `<button class="btn ghost" data-act="sheet-cancel">${esc(t('cancel'))}</button>`, right = '', body, foot }) {
+  sheet.innerHTML = `
+    <div class="sheet-head">${left}<h2>${esc(title)}</h2><div class="right">${right}</div></div>
+    <div class="sheet-body">${body}</div>
+    ${foot ? `<div class="sheet-foot"><div class="inner">${foot}</div></div>` : ''}`;
+}
+
+const countTitle = (key, keyN) => (queue.length > 1 ? t(keyN, { i: qIndex + 1, n: queue.length }) : t(key));
+
+async function processCurrent() {
+  const file = queue[qIndex];
+  sheetFrame({
+    title: countTitle('sheet.recognizing', 'sheet.recognizingN'),
+    body: `<div class="loading"><div class="scan-anim">${icon('camera')}</div><div>${esc(t('sheet.loading'))}</div></div>`,
+  });
+  await nextFrame();
+  try {
+    const timing = {}; let t0 = performance.now();
+    const lap = (k) => { const n = performance.now(); timing[k] = Math.round(n - t0); t0 = n; };
+    let [{ img, url }, ts, key] = await Promise.all([loadImage(file), readPhotoTime(file), photoKey(file)]);
+    const origSize = `${img.naturalWidth}×${img.naturalHeight}`;
+    lap('load');
+    ({ img, url } = await shrinkImage(img, url, 2048));
+    lap('shrink');
+    let data = imageToData(img, 1400);
+    lap('pixels');
+    await nextFrame();
+    let res = await recognizeAsync(data, { debug: prefs.get('debug', false) });
+    lap('recognize');
+    // 识别时发现屏幕是侧着/倒着的：把照片摆正，后续显示、框选、缩略图都用摆正后的图
+    const autoRotated = res.debug?.rotation || 0;
+    if (autoRotated) {
+      const r = await rotateImage(img, autoRotated);
+      URL.revokeObjectURL(url);
+      ({ img, url } = r);
+      data = imageToData(img, 1400);
+      lap('rotate');
+      res = rotateResultDebug(res);
+    }
+    const dup = await db.findByPhotoKey(key);
+    lap('dedupe');
+    res.timing = { size: origSize, ...timing };
+    if (current?.url) URL.revokeObjectURL(current.url);
+    current = {
+      file, img, url, data, res, key, dup, autoRotated,
+      time: ts.date.getTime(), timeSource: ts.source,
+      rect: null, cropping: false,
+      values: { sys: res.sys ?? '', dia: res.dia ?? '', pulse: res.pulse ?? '' },
+      note: '',
+    };
+    renderReview();
+  } catch (e) {
+    sheetFrame({
+      title: t('sheet.failTitle'),
+      body: emptyState('alert', errText(e), file.name),
+      foot: `<button class="btn" data-act="skip">${esc(t(qIndex + 1 < queue.length ? 'sheet.skipNext' : 'close'))}</button>`,
+    });
+  }
+}
+
+/** 照片已摆正后，识别结果的“旋转角度/区域”需相应更新（数值不变） */
+function rotateResultDebug(res) {
+  if (!res.debug) return res;
+  const deg = res.debug.rotation;
+  const { x, y, w, h } = res.debug.rect;
+  const rect = deg === 90 ? { x: 1 - y - h, y: x, w: h, h: w }
+    : deg === 180 ? { x: 1 - x - w, y: 1 - y - h, w, h }
+    : deg === 270 ? { x: y, y: 1 - x - w, w: h, h: w }
+    : res.debug.rect;
+  return { ...res, debug: { ...res.debug, rect, rotation: 0, rotatedFrom: deg } };
+}
+
+async function rotateCurrent() {
+  const c = current;
+  Object.assign(c.values, pickValues(readForm()));
+  c.note = readForm().note;
+  try {
+    const r = await rotateImage(c.img, 90);
+    URL.revokeObjectURL(c.url);
+    c.img = r.img; c.url = r.url;
+  } catch (e) {
+    toast(errText(e));
+    return renderReview();
+  }
+  c.data = imageToData(c.img, 1400);
+  c.autoRotated = ((c.autoRotated || 0) + 90) % 360;
+  c.rect = null;
+  await nextFrame();
+  const res = await recognizeAsync(c.data, { rotations: [0], debug: prefs.get('debug', false) });
+  c.res = res;
+  if (res.ok) c.values = { sys: res.sys, dia: res.dia, pulse: res.pulse ?? '' };
+  renderReview();
+}
+
+const pickValues = (f) => ({ sys: f.sys, dia: f.dia, pulse: f.pulse });
+
+function confClass(field) {
+  const c = current.res.confidence?.[field] ?? 0;
+  return current.values[field] === '' || c < 0.6 ? 'low' : '';
+}
+
+/** 三个数值输入框 */
+function fieldsHtml(values, lowFn = () => '') {
+  const field = (k, label, color, unit) => {
+    const low = lowFn(k);
+    return `
+    <label class="field ${low}">
+      <span class="lab"><i class="dot" style="background:${color}"></i>${esc(label)}${low ? `<em class="chk">${esc(t('review.check'))}</em>` : ''}</span>
+      <input data-field="${k}" inputmode="numeric" pattern="[0-9]*" maxlength="3" value="${esc(values[k] ?? '')}" aria-label="${esc(label)}" placeholder="—">
+      <span class="u">${esc(unit)}</span>
+    </label>`;
+  };
+  return `<div class="fields">
+    ${field('sys', t('sys'), 'var(--sys)', t('mmHg'))}
+    ${field('dia', t('dia'), 'var(--dia)', t('mmHg'))}
+    ${field('pulse', t('pulse'), 'var(--pulse)', t('bpm'))}
+  </div>`;
+}
+
+/** 时间、备注、快捷标签 */
+function metaFormHtml(time, note, tsNote) {
+  const chips = t('chips');
+  return `<div class="group form">
+      <label class="item">
+        <span class="lab">${esc(t('form.time'))}</span>
+        <input type="datetime-local" data-field="time" value="${toLocalInput(time)}">
+      </label>
+      ${tsNote && tsNote[1] ? `<div class="item note ${tsNote[0]}">${icon(tsNote[0] === 'ok' ? 'check' : 'alert')}<span>${esc(tsNote[1])}</span></div>` : ''}
+      <label class="item">
+        <span class="lab">${esc(t('form.note'))}</span>
+        <input type="text" data-field="note" value="${esc(note)}" placeholder="${esc(t('form.notePh'))}" maxlength="60">
+      </label>
+    </div>
+    <div class="chips">${chips.map((c) => `<button data-chip="${esc(c)}" class="${(note || '').includes(c) ? 'on' : ''}">${esc(c)}</button>`).join('')}</div>
+    <p class="err" id="formErr" role="alert" hidden></p>`;
+}
+
+function renderReview() {
+  const c = current;
+  const n = queue.length;
+  const aspect = c.img.naturalWidth / c.img.naturalHeight;
+  const status = c.res.ok
+    ? `<div class="status-msg ok">${icon('check')}<div>${esc(t('review.ok'))}${c.res.confidence.pulse < 0.6 ? ' ' + esc(t('review.pulseMissing')) : ''}</div></div>`
+    : `<div class="status-msg warn">${icon('alert')}<div>${esc(t('review.fail'))}</div></div>`;
+  const cropUi = c.cropping
+    ? `<div class="crop" id="crop"><div class="h" data-h="tl"></div><div class="h" data-h="tr"></div><div class="h" data-h="bl"></div><div class="h" data-h="br"></div></div>`
+    : '';
+  sheetFrame({
+    title: countTitle('sheet.review', 'sheet.reviewN'),
+    right: n > 1 ? `<button class="btn ghost" data-act="skip">${esc(t('skip'))}</button>` : '',
+    body: `
+      <div class="photo-box" id="photoBox" style="width:min(100%, calc(40vh * ${aspect.toFixed(4)}))">
+        <img src="${c.url}" alt="${esc(t('review.photoAlt'))}" draggable="false">${cropUi}
+        ${c.autoRotated && !c.cropping ? `<span class="photo-tag">${icon('rotate')}${esc(t('review.autoRotated', { deg: c.autoRotated }))}</span>` : ''}
+      </div>
+      ${c.cropping
+        ? `<div class="crop-tip">${esc(t('review.cropTip'))}</div>
+           <div class="tools"><button class="btn" data-act="crop-cancel">${esc(t('cancel'))}</button><button class="btn primary" data-act="crop-run">${esc(t('review.cropRun'))}</button></div>`
+        : `<div class="tools">
+             <button class="pill" data-act="rotate" aria-label="${esc(t('review.rotateAria'))}">${icon('rotate')}${esc(t('review.rotate'))}</button>
+             <button class="pill" data-act="crop-start">${icon('crop')}${esc(t('review.crop'))}</button>
+           </div>`}
+      ${status}
+      ${c.dup ? `<div class="status-msg warn">${icon('copy')}<div>${esc(t('review.dup', { time: fmtDateTime(c.dup.time), sys: c.dup.sys, dia: c.dup.dia }))}</div></div>` : ''}
+      ${fieldsHtml(c.values, confClass)}
+      ${metaFormHtml(c.time, c.note, timeSourceNote(c.timeSource))}
+      ${prefs.get('debug', false) ? debugHtml(c.res) : ''}`,
+    foot: `<button class="btn primary" data-act="save-photo">${esc(t(qIndex + 1 < n ? 'sheet.saveNext' : 'save'))}</button>`,
+  });
+  if (c.cropping) setupCrop();
+  if (prefs.get('debug', false)) drawDebug(c.res);
+}
+
+function debugHtml(res) {
+  const d = res.debug;
+  if (!d) return `<div class="debug">${esc(t('debug.none', { ms: res.elapsed }))}</div>`;
+  const line = t('debug.line', {
+    rect: ['x', 'y', 'w', 'h'].map((k) => d.rect[k].toFixed(2)).join(','),
+    rot: d.rotatedFrom ? t('debug.rot', { deg: d.rotatedFrom }) : '',
+    pol: t(d.polarity === 'dark' ? 'debug.dark' : 'debug.light'),
+    shear: d.shear.toFixed(3), D: d.D, score: res.score,
+    conf: `${res.confidence.sys}/${res.confidence.dia}/${res.confidence.pulse}`, ms: res.elapsed,
+  });
+  const steps = res.timing ? `<br>${esc(t('debug.steps'))}: ${esc(Object.entries(res.timing).map(([k, v]) => `${k} ${v}`).join(' · '))}` : '';
+  return `<div class="debug"><canvas id="dbgCanvas"></canvas>${esc(line)}${steps}</div>`;
+}
+
+function drawDebug(res) {
+  const d = res.debug, cv = $('#dbgCanvas');
+  if (!d || !cv || !d.mask) return;
+  cv.width = d.maskW; cv.height = d.maskH;
+  const ctx = cv.getContext('2d');
+  const im = ctx.createImageData(d.maskW, d.maskH);
+  for (let i = 0; i < d.mask.length; i++) {
+    const v = d.mask[i] ? 30 : 250;
+    im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v;
+    im.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(im, 0, 0);
+  const colors = { sys: '#ec4647', dia: '#257de0', pulse: '#1a7f37' };
+  ctx.lineWidth = 2;
+  ctx.font = 'bold 14px sans-serif';
+  for (const b of d.boxes) {
+    ctx.strokeStyle = colors[b.role] || '#d4a72c';
+    ctx.strokeRect(b.x0 - 1, b.y0 - 1, b.x1 - b.x0 + 3, b.y1 - b.y0 + 3);
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.fillText(String(b.digit), b.x0, Math.max(12, b.y0 - 4));
+  }
+}
+
+function setupCrop() {
+  const box = $('#photoBox'), crop = $('#crop');
+  const r = current.rect || (current.rect = { x: 0.15, y: 0.2, w: 0.7, h: 0.4 });
+  const layout = () => {
+    crop.style.left = r.x * 100 + '%'; crop.style.top = r.y * 100 + '%';
+    crop.style.width = r.w * 100 + '%'; crop.style.height = r.h * 100 + '%';
+  };
+  layout();
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const MIN = 0.06;
+  let mode = null, sx = 0, sy = 0, s0 = null;
+  crop.addEventListener('pointerdown', (e) => {
+    mode = e.target.dataset.h || 'move';
+    sx = e.clientX; sy = e.clientY; s0 = { ...r };
+    crop.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  crop.addEventListener('pointermove', (e) => {
+    if (!mode) return;
+    const b = box.getBoundingClientRect();
+    const dx = (e.clientX - sx) / b.width, dy = (e.clientY - sy) / b.height;
+    let { x, y, w, h } = s0;
+    if (mode === 'move') {
+      x = clamp(x + dx, 0, 1 - w); y = clamp(y + dy, 0, 1 - h);
+    } else {
+      if (mode.includes('l')) { const nx = clamp(x + dx, 0, x + w - MIN); w += x - nx; x = nx; }
+      if (mode.includes('r')) w = clamp(w + dx, MIN, 1 - x);
+      if (mode.includes('t')) { const ny = clamp(y + dy, 0, y + h - MIN); h += y - ny; y = ny; }
+      if (mode.includes('b')) h = clamp(h + dy, MIN, 1 - y);
+    }
+    Object.assign(r, { x, y, w, h });
+    layout();
+  });
+  const end = () => (mode = null);
+  crop.addEventListener('pointerup', end);
+  crop.addEventListener('pointercancel', end);
+}
+
+function readForm() {
+  const v = (k) => sheet.querySelector(`[data-field="${k}"]`)?.value.trim() ?? '';
+  return { sys: v('sys'), dia: v('dia'), pulse: v('pulse'), time: v('time'), note: v('note') };
+}
+
+/** 校验表单，返回记录字段或错误信息 */
+function validate(f) {
+  const sys = parseInt(f.sys, 10), dia = parseInt(f.dia, 10);
+  const pulse = f.pulse === '' ? null : parseInt(f.pulse, 10);
+  if (!Number.isFinite(sys) || !Number.isFinite(dia)) return { error: t('err.required') };
+  if (sys < 50 || sys > 300) return { error: t('err.sysRange') };
+  if (dia < 20 || dia > 200) return { error: t('err.diaRange') };
+  if (sys <= dia) return { error: t('err.order') };
+  if (pulse != null && (!Number.isFinite(pulse) || pulse < 20 || pulse > 250)) return { error: t('err.pulseRange') };
+  const time = fromLocalInput(f.time);
+  if (!time) return { error: t('err.time') };
+  return { sys, dia, pulse, time, note: f.note };
+}
+
+function showErr(msg) {
+  const e = $('#formErr');
+  if (!e) return alert(msg);
+  e.textContent = msg;
+  e.hidden = false;
+  e.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+async function savePhoto() {
+  const c = current;
+  const v = validate(readForm());
+  if (v.error) return showErr(v.error);
+  const timeEdited = v.time !== fromLocalInput(toLocalInput(c.time));
+  await db.put({
+    ...v,
+    source: 'photo',
+    timeSource: timeEdited ? 'manual' : c.timeSource,
+    thumb: makeThumb(c.img, 480),
+    photoKey: c.key,
+    recognized: { sys: c.res.sys, dia: c.res.dia, pulse: c.res.pulse, confidence: c.res.confidence },
+  });
+  db.requestPersist();
+  await reload();
+  render();
+  toast(t('saved'));
+  await advance();
+}
+
+async function advance() {
+  qIndex++;
+  if (qIndex < queue.length) await processCurrent();
+  else closeSheet();
+}
+
+// ---------------------------------------------------------------------------
+// 手动录入 / 编辑
+// ---------------------------------------------------------------------------
+function openEditor(rec = null) {
+  const isNew = !rec;
+  const r = rec || { sys: '', dia: '', pulse: '', time: Date.now(), note: '' };
+  current = { editing: r };
+  openSheet();
+  let tsNote = null;
+  if (!isNew) {
+    const [cls, msg] = timeSourceNote(r.timeSource);
+    tsNote = msg ? [cls, r.timeSource === 'exif' ? t('ts.exifEdit') : msg] : null;
+  }
+  const rec0 = r.recognized;
+  sheetFrame({
+    title: t(isNew ? 'edit.new' : 'edit.edit'),
+    body: `
+      ${r.thumb ? `<div class="photo-box small"><img src="${r.thumb}" alt="${esc(t('edit.photoAlt'))}"></div>` : ''}
+      ${rec0 ? `<p class="caption">${esc(t('edit.recognized', { sys: rec0.sys ?? '—', dia: rec0.dia ?? '—', pulse: rec0.pulse ?? '—' }))}</p>` : ''}
+      ${fieldsHtml({ sys: r.sys, dia: r.dia, pulse: r.pulse ?? '' })}
+      ${metaFormHtml(r.time, r.note || '', tsNote)}
+      ${isNew ? '' : `<button class="btn danger block" data-act="delete" style="margin-top:8px">${esc(t('edit.delete'))}</button>`}`,
+    foot: `<button class="btn primary" data-act="save-edit">${esc(t('save'))}</button>`,
+  });
+  if (isNew) setTimeout(() => sheet.querySelector('[data-field="sys"]')?.focus(), 250);
+}
+
+async function saveEdit() {
+  const r = current.editing;
+  const v = validate(readForm());
+  if (v.error) return showErr(v.error);
+  const timeChanged = r.id && v.time !== fromLocalInput(toLocalInput(r.time));
+  await db.put({
+    ...r, ...v,
+    source: r.source || 'manual',
+    timeSource: !r.id || timeChanged ? 'manual' : r.timeSource,
+  });
+  db.requestPersist();
+  await reload();
+  closeSheet();
+  render();
+  toast(t('saved'));
+}
+
+// ---------------------------------------------------------------------------
+// 事件
+// ---------------------------------------------------------------------------
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-tab],[data-tab-go],[data-act],[data-edit],[data-range],[data-chip],[data-lang]');
+  if (!el) return;
+  if (el.dataset.tab) return go(el.dataset.tab);
+  if (el.dataset.tabGo) return go(el.dataset.tabGo);
+  if (el.dataset.lang) {
+    setLangPref(el.dataset.lang);
+    return go(state.tab);
+  }
+  if (el.dataset.edit) {
+    const rec = state.records.find((r) => r.id === el.dataset.edit);
+    if (rec) openEditor(rec);
+    return;
+  }
+  if (el.dataset.range != null) {
+    state.range = Number(el.dataset.range);
+    prefs.set('range', state.range);
+    return renderTrends();
+  }
+  if (el.dataset.chip) {
+    e.preventDefault();
+    const input = sheet.querySelector('[data-field="note"]');
+    const parts = input.value.split(/[，,]\s*|\s{2,}/).map((s) => s.trim()).filter(Boolean);
+    const i = parts.indexOf(el.dataset.chip);
+    if (i >= 0) parts.splice(i, 1); else parts.push(el.dataset.chip);
+    input.value = parts.join(t('noteSep'));
+    if (current && !current.editing) current.note = input.value;
+    el.classList.toggle('on', i < 0);
+    return;
+  }
+  switch (el.dataset.act) {
+    case 'pick': return $('#filePick').click();
+    case 'manual': return openEditor();
+    case 'hide-hint': prefs.set('hideInstallHint', true); return renderHome();
+    case 'toggle-table': state.showTable = !state.showTable; return renderTrends();
+    case 'export-csv': return state.records.length ? exportCSV() : toast(t('noData'));
+    case 'export-json': return state.records.length ? exportJSON() : toast(t('noData'));
+    case 'import-json': return $('#jsonPick').click();
+    case 'clear':
+      if (!state.records.length) return toast(t('noData'));
+      if (confirm(t('clear.confirm1', { n: state.records.length })) && confirm(t('clear.confirm2'))) {
+        await db.clearAll(); await reload(); render(); toast(t('clear.done'));
+      }
+      return;
+    case 'sheet-cancel':
+      if (queue.length > 1 && qIndex < queue.length - 1 && !confirm(t('sheet.abandon'))) return;
+      return closeSheet();
+    case 'skip': return advance();
+    case 'save-photo': return savePhoto();
+    case 'save-edit': return saveEdit();
+    case 'delete':
+      if (confirm(t('edit.deleteConfirm'))) {
+        await db.remove(current.editing.id); await reload(); closeSheet(); render(); toast(t('deleted'));
+      }
+      return;
+    case 'rotate':
+      el.disabled = true;
+      el.lastChild.textContent = t('review.rotating');
+      return rotateCurrent();
+    case 'crop-start':
+      Object.assign(current.values, pickValues(readForm()));
+      current.note = readForm().note;
+      current.cropping = true;
+      return renderReview();
+    case 'crop-cancel':
+      current.cropping = false;
+      return renderReview();
+    case 'crop-run': {
+      const c = current;
+      el.disabled = true;
+      el.textContent = t('sheet.recognizing') + '…';
+      await nextFrame();
+      const res = await recognizeAsync(c.data, { rect: { ...c.rect }, debug: prefs.get('debug', false) });
+      c.res = res;
+      c.cropping = false;
+      c.values = { sys: res.sys ?? '', dia: res.dia ?? '', pulse: res.pulse ?? '' };
+      renderReview();
+      toast(t(res.ok ? 'review.reRecognized' : 'review.stillFail'));
+      return;
+    }
+  }
+});
+
+// 编辑数值时同步到当前状态，并去掉“请核对”高亮
+sheet.addEventListener('input', (e) => {
+  const k = e.target.dataset?.field;
+  if (!k || !current) return;
+  if (k === 'sys' || k === 'dia' || k === 'pulse') e.target.value = e.target.value.replace(/\D/g, '');
+  if (current.editing) return;
+  if (k === 'note') current.note = e.target.value;
+  else if (k in current.values) {
+    current.values[k] = e.target.value;
+    const f = e.target.closest('.field');
+    f?.classList.remove('low');
+    f?.querySelector('.chk')?.remove();
+  }
+});
+
+$('#filePick').addEventListener('change', (e) => {
+  const files = e.target.files;
+  if (files?.length) startImport(files);
+  e.target.value = '';
+});
+$('#jsonPick').addEventListener('change', (e) => {
+  const f = e.target.files?.[0];
+  if (f) importJSON(f);
+  e.target.value = '';
+});
+$('#btnAdd').addEventListener('click', () => $('#filePick').click());
+document.addEventListener('change', (e) => {
+  if (e.target.dataset?.pref && !sheet.contains(e.target)) { prefs.set(e.target.dataset.pref, e.target.checked); toast(t('settings.saved')); }
+});
+
+window.addEventListener('hashchange', () => {
+  const tab = location.hash.slice(1);
+  if (TABS.includes(tab) && tab !== state.tab) go(tab);
+});
+
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => state.tab === 'trends' && drawCharts(state.records.filter((r) => r.time >= rangeSince())), 150);
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => state.tab === 'trends' && renderTrends());
+// 跟随系统语言时，系统语言变化后刷新
+window.addEventListener('languagechange', () => { if (getLangPref() === 'auto') { setLangPref('auto'); go(state.tab); } });
+
+// ---------------------------------------------------------------------------
+// 启动
+// ---------------------------------------------------------------------------
+(async function init() {
+  applyDocument();
+  try {
+    await reload();
+  } catch (e) {
+    view.innerHTML = emptyState('alert', t('err.db'), t('err.dbHint', { msg: e.message }));
+    return;
+  }
+  const tab = location.hash.slice(1);
+  go(TABS.includes(tab) ? tab : 'home');
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service Worker registration failed', e));
+  }
+})();
+
+// 暴露给调试控制台
+window.__bp = { db, recognize, LIMITS, get lang() { return lang; } };
