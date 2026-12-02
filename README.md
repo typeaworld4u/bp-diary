@@ -30,7 +30,13 @@ python3 -m http.server 5173
 
 ### 在 iPhone 上使用
 
-PWA 的离线缓存（Service Worker）要求 HTTPS，推荐部署到任意静态托管（GitHub Pages、Cloudflare Pages、Netlify 等），把整个目录（不含 `tests/out`）上传即可。之后在 iPhone Safari 中打开 →「分享」→「添加到主屏幕」。
+**在线地址：<https://ericyoung2023.github.io/bp-diary/>**（GitHub Pages，从 `main` 分支根目录发布）
+
+在 iPhone Safari 中打开 →「分享」→「添加到主屏幕」。HTTPS 下 Service Worker 生效，可离线使用。
+
+**发布新版本：** 修改 `js/version.js` 的版本号 → `git commit` → `git push`，约 1 分钟后 Pages 自动更新。桌面 App 完全关闭后重新打开即加载新版（网络优先），本地数据不受影响。
+
+> `tests/real/`（真实照片及读数）含个人健康数据，已在 `.gitignore` 中排除，只保存在本机；没有这些照片时 `tests/real.test.mjs` 与 `tests/sizes.test.mjs` 无法运行。
 
 > 仅在局域网用 `http://电脑IP:5173` 访问也能拍照识别和记录，只是无法离线使用。
 >
