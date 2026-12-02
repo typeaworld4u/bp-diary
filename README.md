@@ -30,7 +30,7 @@ python3 -m http.server 5173
 
 ### 在 iPhone 上使用
 
-**在线地址：<https://ericyoung2023.github.io/bp-diary/>**（GitHub Pages，从 `main` 分支根目录发布）
+**在线地址：<https://typeaworld4u.github.io/bp-diary/>**（GitHub Pages，从 `main` 分支根目录发布）
 
 在 iPhone Safari 中打开 →「分享」→「添加到主屏幕」。HTTPS 下 Service Worker 生效，可离线使用。
 
