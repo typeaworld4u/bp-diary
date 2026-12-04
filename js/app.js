@@ -382,6 +382,7 @@ async function renderSettings() {
     <div class="section-title">${esc(t('settings.about'))}</div>
     <div class="group">
       <div class="item"><div class="item-main"><div>${esc(t('settings.version'))}</div><div class="desc">${esc(t('settings.updated', { date: APP_DATE }))}</div></div><span class="muted num">v${APP_VERSION}</span></div>
+      <a class="item tap" href="https://github.com/typeaworld4u/bp-diary" target="_blank" rel="noopener"><div class="item-main"><div>${esc(t('settings.source'))}</div><div class="desc">${esc(t('settings.license'))}</div></div>${icon('chevron', 'chev')}</a>
     </div>
     <p class="colophon">${esc(t('appName'))} · ${esc(t('settings.localOnly'))}</p>`;
 }

@@ -70,6 +70,7 @@ const zh = {
   'settings.levelsOffice': '诊室血压：正常 <120/80；正常高值 120–139/80–89；1级 140–159/90–99；2级 160–179/100–109；3级 ≥180/110 mmHg。',
   'settings.levelsHome': '家庭自测血压 ≥135/85 mmHg 即提示血压升高。本应用仅用于记录，不构成医疗建议，请遵医嘱。',
   'settings.about': '关于', 'settings.version': '版本', 'settings.updated': '更新于 {date}',
+  'settings.source': '源代码', 'settings.license': '开源协议 GNU AGPL-3.0',
   'settings.saved': '已保存设置',
 
   'csv.date': '日期', 'csv.time': '时间', 'csv.sys': '收缩压(mmHg)', 'csv.dia': '舒张压(mmHg)', 'csv.pulse': '脉搏(次/分)',
@@ -199,6 +200,7 @@ const en = {
   'settings.levelsOffice': 'Office BP: normal <120/80; high-normal 120–139/80–89; grade 1 140–159/90–99; grade 2 160–179/100–109; grade 3 ≥180/110 mmHg.',
   'settings.levelsHome': 'Home readings ≥135/85 mmHg suggest raised blood pressure. This app is for record-keeping only and is not medical advice.',
   'settings.about': 'About', 'settings.version': 'Version', 'settings.updated': 'Updated {date}',
+  'settings.source': 'Source code', 'settings.license': 'Open source under GNU AGPL-3.0',
   'settings.saved': 'Setting saved',
 
   'csv.date': 'Date', 'csv.time': 'Time', 'csv.sys': 'Systolic (mmHg)', 'csv.dia': 'Diastolic (mmHg)', 'csv.pulse': 'Pulse (bpm)',

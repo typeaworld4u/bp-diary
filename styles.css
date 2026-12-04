@@ -582,3 +582,5 @@ body.cam-open { overflow: hidden; }
 /* 隐藏滚动条（仍可正常滑动） */
 html, body, .sheet-body, .sheet { scrollbar-width: none; -ms-overflow-style: none; }
 html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar { display: none; width: 0; height: 0; background: transparent; }
+
+.group a.item { color: inherit; text-decoration: none; }

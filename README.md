@@ -109,3 +109,11 @@ node tests/sizes.test.mjs              # 把真实照片缩放到 2000/1600/1400
 ## 免责声明
 
 血压分级参考《中国高血压防治指南（2018 年修订版）》，家庭自测血压 ≥135/85 mmHg 提示血压升高。本应用仅用于记录，不构成医疗建议。
+
+## 许可证
+
+本项目以 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0-or-later）开源。
+
+Copyright (C) 2026 typeaworld4u
+
+你可以自由使用、修改和再分发本项目；如果分发修改后的版本，或把修改后的版本部署为网络服务供他人使用，必须以同样的 AGPL-3.0 协议公开对应的完整源代码。详见 [LICENSE](LICENSE)。

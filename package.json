@@ -1,9 +1,14 @@
 {
   "name": "bp-diary",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "type": "module",
   "description": "血压日记：拍照自动识别血压计读数的纯前端 PWA",
+  "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/typeaworld4u/bp-diary.git"
+  },
   "scripts": {
     "serve": "python3 -m http.server 5173",
     "test": "node tests/recognizer.test.mjs 200",
