@@ -449,6 +449,8 @@ table.data th { color: var(--text-3); font-weight: 600; font-size: 12px; }
 .detail-info .kv .k { color: var(--text-2); font-size: 15px; flex: none; }
 .detail-info .kv .v { font-size: 16px; text-align: right; }
 .detail-info .kv .v.wrap { white-space: pre-wrap; word-break: break-word; }
+.detail-info .kv .v s.fixed { color: var(--text-2); text-decoration-thickness: 1.5px; }
+.detail-info .badge-fix { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 12px; font-weight: 600; vertical-align: 2px; color: var(--warning); background: var(--warning-bg); }
 .detail-info .kv-note { display: flex; justify-content: flex-start; align-items: center; gap: 6px; font-size: 13px; padding: 0 16px 10px; margin-top: -6px; min-height: 0; }
 .detail-info .kv-note::before { display: none; }
 .detail-info .kv-note .ic { width: 15px; height: 15px; }

@@ -79,7 +79,7 @@ export function imageToData(img, maxSide = 1400) {
 }
 
 /** 生成缩略图 dataURL（可指定相对区域裁剪） */
-export function makeThumb(img, maxSide = 360, rect = null) {
+export function makeThumb(img, maxSide = 360, rect = null, quality = 0.72) {
   const W = img.naturalWidth, H = img.naturalHeight;
   const r = rect || { x: 0, y: 0, w: 1, h: 1 };
   const sx = r.x * W, sy = r.y * H, sw = r.w * W, sh = r.h * H;
@@ -87,7 +87,7 @@ export function makeThumb(img, maxSide = 360, rect = null) {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(sw * s)); c.height = Math.max(1, Math.round(sh * s));
   c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.72);
+  return c.toDataURL('image/jpeg', quality);
 }
 
 /** 照片指纹：大小 + 首尾若干字节的 FNV-1a 哈希（无需安全上下文） */

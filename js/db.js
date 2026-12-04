@@ -9,7 +9,10 @@
  *   timeSource: 'exif' | 'file' | 'now' | 'manual',
  *   thumb: dataURL 缩略图（可选）,
  *   photoKey: 照片指纹（用于重复导入提醒）,
- *   recognized: { sys, dia, pulse, confidence }  识别原始结果（便于对比修正）,
+ *   recognized: { sys, dia, pulse, confidence, score, ok, rotation, screen, appVersion, cropRerun? }
+ *               首次自动识别的原始结果（框选重识别的结果另存在 cropRerun）,
+ *   correction: { fields: ['dia', ...], at, updatedAt? }  识别结果被人工修改过时才有,
+ *   sample: dataURL  被修正时保留的较清晰照片（长边 1280px），用于导出标注数据,
  *   createdAt, updatedAt
  * }
  */

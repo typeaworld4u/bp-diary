@@ -337,6 +337,12 @@ function drawCharts(recs) {
 // ---------------------------------------------------------------------------
 // 设置
 // ---------------------------------------------------------------------------
+function labelStats() {
+  const photos = state.records.filter((r) => r.recognized);
+  const fixed = photos.filter((r) => diffFields(r.recognized, r).length).length;
+  return t('settings.labelsStat', { n: photos.length, k: fixed });
+}
+
 async function renderSettings() {
   let persisted = null;
   try { persisted = await navigator.storage?.persisted?.(); } catch {}
@@ -371,7 +377,8 @@ async function renderSettings() {
         <div class="item-main"><div>${esc(t('settings.debug'))}</div><div class="desc">${esc(t('settings.debugDesc'))}</div></div>
         <span class="switch"><input type="checkbox" data-pref="debug" ${debug ? 'checked' : ''}><span></span></span>
       </label>
-      <div class="item prose"><p>${esc(t('settings.recogNote'))}</p></div>
+      <button class="item tap" data-act="export-labels"><div class="item-main"><div>${esc(t('settings.exportLabels'))}</div><div class="desc">${esc(labelStats())}</div></div>${icon('chevron', 'chev')}</button>
+      <div class="item prose"><p>${esc(t('settings.recogNote'))}</p><p>${esc(t('settings.labelsNote'))}</p></div>
     </div>
 
     <div class="section-title">${esc(t('settings.levels'))}</div>
@@ -529,6 +536,7 @@ async function processCurrent() {
       rect: null, cropping: false,
       values: { sys: res.sys ?? '', dia: res.dia ?? '', pulse: res.pulse ?? '' },
       note: '',
+      first: recogSummary(res), // 首次（自动）识别结果，框选重识别不会覆盖
     };
     renderReview();
   } catch (e) {
@@ -733,6 +741,52 @@ function readForm() {
   return { sys: v('sys'), dia: v('dia'), pulse: v('pulse'), time: v('time'), note: v('note') };
 }
 
+// ---------------------------------------------------------------------------
+// 标注数据：首次识别结果 vs 人工确认后的值
+// ---------------------------------------------------------------------------
+const VALUE_KEYS = ['sys', 'dia', 'pulse'];
+const SAMPLE_SIDE = 1280; // 被修正记录保留的照片长边（识别器在 1000px 以上表现稳定）
+const roundRect = (r) => r && Object.fromEntries(['x', 'y', 'w', 'h'].map((k) => [k, Math.round(r[k] * 1000) / 1000]));
+
+/** 识别结果中值得留存的部分（不含调试图像） */
+function recogSummary(res) {
+  return {
+    sys: res.sys ?? null, dia: res.dia ?? null, pulse: res.pulse ?? null,
+    confidence: res.confidence, score: res.score, ok: !!res.ok,
+    rotation: res.debug?.rotation || 0,
+    screen: roundRect(res.debug?.rect) || null,
+  };
+}
+
+/** 与识别结果不同的字段 */
+const diffFields = (rec, vals) => VALUE_KEYS.filter((k) => (rec?.[k] ?? null) !== (vals[k] ?? null));
+
+function exportLabels() {
+  const photos = state.records.filter((r) => r.recognized).sort((a, b) => a.time - b.time);
+  if (!photos.length) return toast(t('labels.none'));
+  const fieldErrors = Object.fromEntries(VALUE_KEYS.map((k) => [k, 0]));
+  const items = photos.map((r) => {
+    const corrected = diffFields(r.recognized, r);
+    corrected.forEach((k) => fieldErrors[k]++);
+    return {
+      id: r.id,
+      time: new Date(r.time).toISOString(),
+      truth: { sys: r.sys, dia: r.dia, pulse: r.pulse ?? null },
+      recognized: r.recognized,
+      corrected,
+      correctedAt: r.correction ? new Date(r.correction.updatedAt ?? r.correction.at).toISOString() : null,
+      imageKind: r.sample ? 'full' : r.thumb ? 'thumb' : null,
+      image: r.sample || r.thumb || null,
+    };
+  });
+  const payload = {
+    app: 'bp-diary', kind: 'labels', version: 1, appVersion: APP_VERSION, exportedAt: new Date().toISOString(),
+    summary: { photos: items.length, corrected: items.filter((i) => i.corrected.length).length, fieldErrors },
+    items,
+  };
+  saveFile(t('file.labels', { date: fmtDate(Date.now()) }), new Blob([JSON.stringify(payload, null, 1)], { type: 'application/json' }));
+}
+
 /** 校验表单，返回记录字段或错误信息 */
 function validate(f) {
   const sys = parseInt(f.sys, 10), dia = parseInt(f.dia, 10);
@@ -760,13 +814,18 @@ async function savePhoto() {
   const v = validate(readForm());
   if (v.error) return showErr(v.error);
   const timeEdited = v.time !== fromLocalInput(toLocalInput(c.time));
+  const recognized = { ...c.first, appVersion: APP_VERSION };
+  if (c.cropRerun) recognized.cropRerun = c.cropRerun;
+  const fields = diffFields(c.first, v);
   await db.put({
     ...v,
     source: 'photo',
     timeSource: timeEdited ? 'manual' : c.timeSource,
     thumb: makeThumb(c.img, 480),
     photoKey: c.key,
-    recognized: { sys: c.res.sys, dia: c.res.dia, pulse: c.res.pulse, confidence: c.res.confidence },
+    recognized,
+    // 识别结果被人工修改过：记下改了哪些字段，并保留一张较清晰的照片，供导出标注数据
+    ...(fields.length ? { correction: { fields, at: Date.now() }, sample: makeThumb(c.img, SAMPLE_SIDE, null, 0.85) } : {}),
   });
   db.requestPersist();
   await reload();
@@ -809,10 +868,19 @@ function openDetail(rec) {
         ${tsMsg ? `<div class="item kv-note ${tsCls}">${icon(tsCls === 'ok' ? 'check' : 'alert')}<span>${esc(rec.timeSource === 'exif' ? t('ts.exifEdit') : tsMsg)}</span></div>` : ''}
         ${c ? row(t('detail.level'), esc(c.label)) : ''}
         ${row(t('detail.source'), esc(rec.source === 'photo' ? t('row.photo') : t('row.manual')))}
-        ${rec0 ? row(t('detail.recognized'), `${rec0.sys ?? '—'}/${rec0.dia ?? '—'} · ${rec0.pulse ?? '—'}`, 'num') : ''}
+        ${rec0 ? row(t('detail.recognized'), recogLine(rec0, diffFields(rec0, rec)), 'num') : ''}
         ${rec.note ? row(t('detail.note'), esc(rec.note), 'wrap') : ''}
       </div>`,
   });
+}
+
+/** 识别结果一行：被修正的数值划掉标出，后面跟「已修正」标记 */
+function recogLine(rec0, fixed) {
+  const v = (k) => {
+    const s = esc(rec0[k] ?? '—');
+    return fixed.includes(k) ? `<s class="fixed">${s}</s>` : s;
+  };
+  return `${v('sys')}/${v('dia')} · ${v('pulse')}${fixed.length ? ` <span class="badge-fix">${esc(t('detail.corrected'))}</span>` : ''}`;
 }
 
 function closeMenus() {
@@ -862,11 +930,18 @@ async function saveEdit() {
   const v = validate(readForm());
   if (v.error) return showErr(v.error);
   const timeChanged = r.id && v.time !== fromLocalInput(toLocalInput(r.time));
-  await db.put({
+  const next = {
     ...r, ...v,
     source: r.source || 'manual',
     timeSource: !r.id || timeChanged ? 'manual' : r.timeSource,
-  });
+  };
+  // 照片记录：重新对比首次识别结果，更新修正标记（保存时没修正、后来才改的记录只有缩略图）
+  if (r.recognized) {
+    const fields = diffFields(r.recognized, v);
+    if (fields.length) next.correction = { ...r.correction, fields, at: r.correction?.at ?? Date.now(), updatedAt: Date.now() };
+    else delete next.correction; // 改回识别值：清除修正标记（已保留的清晰照片仍留着）
+  }
+  await db.put(next);
   db.requestPersist();
   await reload();
   render();
@@ -918,6 +993,7 @@ document.addEventListener('click', async (e) => {
     case 'toggle-table': state.showTable = !state.showTable; return renderTrends();
     case 'export-csv': return state.records.length ? exportCSV() : toast(t('noData'));
     case 'export-json': return state.records.length ? exportJSON() : toast(t('noData'));
+    case 'export-labels': return exportLabels();
     case 'import-json': return $('#jsonPick').click();
     case 'clear':
       if (!state.records.length) return toast(t('noData'));
@@ -967,6 +1043,7 @@ document.addEventListener('click', async (e) => {
       await nextFrame();
       const res = await recognizeAsync(c.data, { rect: { ...c.rect }, debug: prefs.get('debug', false) });
       c.res = res;
+      c.cropRerun = { ...recogSummary(res), rect: roundRect(c.rect) };
       c.cropping = false;
       c.values = { sys: res.sys ?? '', dia: res.dia ?? '', pulse: res.pulse ?? '' };
       renderReview();
