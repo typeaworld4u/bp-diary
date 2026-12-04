@@ -1,6 +1,6 @@
 {
   "name": "bp-diary",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "type": "module",
   "description": "血压日记：拍照自动识别血压计读数的纯前端 PWA",
