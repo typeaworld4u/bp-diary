@@ -704,8 +704,9 @@ const overlaps = (a, b) => a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 
 /**
  * @param nums      当前尺度下的数值候选（用于收缩压/舒张压）
  * @param pulsePool 所有尺度下的数值候选（脉搏字体更小，可能在别的尺度下才被正确分割）
+ * @param blobPool  所有尺度下的数字块，用来识别“只分割出上半截”的脉搏
  */
-function assign(nums, pulsePool = nums) {
+function assign(nums, pulsePool = nums, blobPool = []) {
   const valid = (n) => n.len >= 2 && n.len <= 3 && n.leadOk;
   const cand = nums.filter(valid);
   const pcand = pulsePool.filter(valid);
@@ -728,14 +729,24 @@ function assign(nums, pulsePool = nums) {
       if (sv - dv > 130) plaus -= 1;
       const align = Math.abs(S.x1 - Dn.x1) < 0.6 * S.h ? 0.3 : 0; // 数值通常右对齐
 
-      // 脉搏：剩余数值中挑最合适的
+      // 脉搏：剩余数值中挑最合适的。脉搏在舒张压下方、与上两行右对齐；
+      // 左下角的记忆编号、时钟，右侧的单位/图标都不在这一列里
       let P = null, pBest = -Infinity;
       const maxH = Math.max(S.h, Dn.h);
+      const colR = Math.max(S.x1, Dn.x1);
       for (const p of pcand) {
         if (p === S || p === Dn || overlaps(p, S) || overlaps(p, Dn)) continue;
         if (!inRange(p.value, LIMITS.pulse)) continue;
-        if (p.h > 1.15 * maxH || p.h < 0.3 * S.h) continue;
-        if (p.cy < S.cy) continue;
+        const ph = p.y1 - p.y0 + 1;
+        if (ph > 1.15 * maxH || ph < 0.36 * S.h) continue;
+        if (p.cy < Dn.cy + 0.5 * Dn.h) continue;
+        if (p.y0 - Dn.y1 > 1.2 * Dn.h) continue;
+        if (p.x1 > colR + 0.3 * S.h || p.x1 < colR - 0.8 * S.h) continue;
+        // 脉搏字常比上两行淡，下半截笔段可能没分割出来，只剩上半截（如 “97” 读成 “77”）：
+        // 别的尺度下若有同一位置、顶端对齐但高得多的数字块，这个候选只是残片
+        const frag = blobPool.some((b) => b.h > 1.5 * ph && b.h <= 1.15 * maxH && b.y0 > Dn.y1 &&
+          Math.abs(b.y0 - p.y0) < 0.25 * ph && b.x0 < p.x1 && b.x1 > p.x0);
+        if (frag) continue;
         const s = p.conf + (p.cy > Dn.y0 ? 0.3 : 0) + 0.3 * (p.h / S.h);
         if (s > pBest) { pBest = s; P = p; }
       }
@@ -885,19 +896,97 @@ function analyzeRegion(reg, wantDebug, scales = DIGIT_SCALES, isStrong = null) {
       const r = decode(prep.sm, D);
       if (r) runs.push({ ...r, prep });
     }
-    const pool = runs.flatMap((r) => r.nums);
+    const pool = runs.flatMap((r) => r.nums), blobPool = runs.flatMap((r) => r.blobs);
     for (const r of runs) {
-      const a = assign(r.nums, pool);
+      const a = assign(r.nums, pool, blobPool);
       if (a && (!best || a.score > best.score)) {
         best = { ...a, blobs: r.blobs };
         best.debug = { polarity: dark ? 'dark' : 'light', shear: r.prep.shear, D: Math.round(r.D), interior: r.prep.interior, regionW: w, regionH: h };
         if (wantDebug) Object.assign(best.debug, { mask: r.prep.sm.mask, maskW: r.prep.sm.w, maskH: r.prep.sm.h });
       }
     }
+    if (best && !best.pulseChecked) refinePulse(reg, best);
     // 深色字已得到强结果时，跳过亮色字（背光屏）检测
     if (dark && best && isStrong && isStrong(best)) break;
   }
   return best;
+}
+
+const PULSE_FRACS = [0.45, 0.55, 0.65, 0.75, 0.9]; // 脉搏字高相对收缩压字高的假设
+const PULSE_BAND_TOPS = [0.05, 0.25]; // 脉搏条带上沿：舒张压下边缘再往下（相对舒张压字高）
+
+/**
+ * 脉搏二次识别：脉搏字小、常比上两行淡，整屏统一阈值时容易缺笔段。
+ * 单独裁出舒张压下方、与上两行右对齐的一条区域，拉伸对比度后按脉搏字高重新二值化识别，
+ * 再与第一次的结果核对：一致则提高置信度，不一致则标为“请核对”（置信度 ≤ 0.5）。
+ * best 中的坐标都在剪切校正后的掩码坐标系里；reg 为未剪切的区域灰度图。
+ */
+function refinePulse(reg, best) {
+  best.pulseChecked = true;
+  const { S, D: Dn, P } = best;
+  const s = best.debug.shear, dark = best.debug.polarity === 'dark';
+  const { w, h } = reg;
+  const shift = (sh, hh, y) => (sh === 0 ? 0 : Math.round(sh * (y - hh / 2)) + Math.ceil((Math.abs(sh) * hh) / 2) + 1);
+  const toReg = (x, y) => x - shift(s, h, y);
+  const colR = Math.max(S.x1, Dn.x1);
+  const cands = [];
+  // 条带上沿试两档：紧贴舒张压，或再往下一点（避开紧贴舒张压下方的 “mmHg” 等小字，它们会与脉搏粘连）
+  for (const top of PULSE_BAND_TOPS) {
+    const by0 = Math.max(0, Math.floor(Dn.y1 + top * Dn.h)), by1 = Math.min(h, Math.ceil(Dn.y1 + 1.35 * Dn.h));
+    if (by1 - by0 < 0.36 * S.h) continue;
+    const xa = colR - 2.2 * S.h, xb = colR + 0.4 * S.h;
+    const bx0 = Math.max(0, Math.floor(Math.min(toReg(xa, by0), toReg(xa, by1))));
+    const bx1 = Math.min(w, Math.ceil(Math.max(toReg(xb, by0), toReg(xb, by1))));
+    if (bx1 - bx0 < 16) continue;
+    const band = cropResample(reg, { x: bx0 / w, y: by0 / h, w: (bx1 - bx0) / w, h: (by1 - by0) / h }, 360);
+    if (!band) continue;
+    const bw = band.w, bh = band.h, k = bw / (bx1 - bx0);
+    const g = boxBlur3(band.gray, bw, bh);
+    const [lo, hi] = percentiles(g, 0.02, 0.98);
+    if (hi - lo < 8) continue;
+    for (let i = 0; i < g.length; i++) g[i] = Math.max(0, Math.min(255, ((g[i] - lo) * 255) / (hi - lo)));
+    const ii = integrals(g, bw, bh);
+    const SH = S.h * k; // 收缩压字高（条带像素）
+    const colRb = (toReg(colR, (by0 + by1) / 2) - bx0) * k + shift(s, bh, bh / 2);
+    // 条带坐标 → 主掩码坐标（仅用于调试显示数字框）
+    const back = (b) => {
+      const dx = shift(s, bh, (b.y0 + b.y1) / 2);
+      const yr0 = by0 + b.y0 / k, yr1 = by0 + b.y1 / k, dm = shift(s, h, (yr0 + yr1) / 2);
+      return { ...b, x0: Math.round(bx0 + (b.x0 - dx) / k + dm), x1: Math.round(bx0 + (b.x1 - dx) / k + dm), y0: Math.round(yr0), y1: Math.round(yr1) };
+    };
+    for (const f of PULSE_FRACS) {
+      const Dp = f * SH;
+      const mask = sauvola(g, ii, bw, bh, Math.max(9, Math.round(0.5 * Dp)) | 1, SAUVOLA_K, dark);
+      const cleaned = cleanMask(mask, bw, bh);
+      if (!cleaned) continue;
+      const r = decode(applyShear(cleaned, bw, bh, s), Dp);
+      if (!r) continue;
+      for (const p of r.nums) {
+        if (!(p.len >= 2 && p.len <= 3 && p.leadOk) || !inRange(p.value, LIMITS.pulse)) continue;
+        const ph = p.y1 - p.y0 + 1;
+        if (ph < 0.36 * SH || ph > 1.15 * SH) continue;
+        if (p.x1 > colRb + 0.3 * SH || p.x1 < colRb - 0.8 * SH) continue;
+        if (r.blobs.some((b) => b.h > 1.5 * ph && Math.abs(b.y0 - p.y0) < 0.25 * ph && b.x0 < p.x1 && b.x1 > p.x0)) continue;
+        cands.push({ ...back(p), value: p.value, len: p.len, conf: p.conf, digits: p.digits.map(back), view: `${top}/${f}` });
+      }
+    }
+  }
+  if (!cands.length) return;
+  cands.sort((a, b) => b.conf - a.conf);
+  let c = cands[0];
+  // 不同字高假设 / 条带位置下读出不同的可信数值：说明这一行本身就不清楚
+  if (cands.some((o) => o.value !== c.value && o.conf >= 0.6)) c = { ...c, conf: Math.min(c.conf, 0.5) };
+  // 第一次没读出脉搏、只靠二次识别“救”回来的：至少两个独立视图读出同一数值才算可信，
+  // 否则很淡的 “3” 缺了中、下横段会被当成 “7”
+  const support = new Set(cands.filter((o) => o.value === c.value && o.conf >= 0.6).map((o) => o.view)).size;
+  if (!P && support < 2) c = { ...c, conf: Math.min(c.conf, 0.55) };
+  // P 来自各尺度共享的候选池，不直接修改它
+  if (!P) best.P = c;
+  else if (P.value === c.value) best.P = { ...P, conf: Math.max(P.conf, c.conf) };
+  else {
+    const pick = c.conf > P.conf ? c : P;
+    best.P = { ...pick, conf: Math.min(pick.conf, 0.5) };
+  }
 }
 
 function fieldConf(num, ok) {
