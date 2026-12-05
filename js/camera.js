@@ -57,42 +57,102 @@ export function closeCamera() {
   document.body.classList.remove('cam-open');
 }
 
+// 依次尝试的取景约束：先要高分辨率，失败再逐级放宽。
+// 部分安卓机对 4K 约束会报 NotReadableError / OverconstrainedError，或打开后一直黑屏。
+const ATTEMPTS = [
+  { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
+  { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+  { facingMode: { ideal: 'environment' } },
+  true,
+];
+const FRAME_TIMEOUT = 5000; // 拿到流后多久没有画面就视为失败、换下一种方式
+const isDenied = (e) => e?.name === 'NotAllowedError' || e?.name === 'PermissionDeniedError' || e?.name === 'SecurityError';
+let seq = 0; // 每次 start/stop 递增；过期的启动流程会自行释放拿到的流
+
 async function start() {
   const video = root.querySelector('.cam-video');
   const shutter = root.querySelector('.cam-shutter');
-  if (!cameraSupported()) return showMsg('unavailable');
-  try {
-    stop();
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
-    });
-    if (!root || root.hidden) return stop(); // 启动过程中已关闭
-    video.srcObject = stream;
-    await video.play().catch(() => {});
-    if (!video.videoWidth) await new Promise((r) => video.addEventListener('loadedmetadata', r, { once: true }));
-    shutter.disabled = false;
-    root.querySelector('.cam-msg').hidden = true;
-  } catch (e) {
-    showMsg(e?.name === 'NotAllowedError' || e?.name === 'SecurityError' ? 'denied' : 'unavailable');
+  if (!cameraSupported()) return showMsg('unavailable', window.isSecureContext ? 'NoMediaDevices' : 'InsecureContext');
+  stop();
+  const my = ++seq;
+  const alive = () => my === seq && root && !root.hidden;
+  let lastErr = null;
+
+  // 先按约束尝试；都不行再逐个尝试具体摄像头（有的安卓机默认选中的后置镜头是打不开的深度/黑白镜头）
+  const tries = ATTEMPTS.map((v) => () => v);
+  tries.push(async () => {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput' && d.deviceId);
+    const back = devs.filter((d) => /back|rear|environment|后/i.test(d.label));
+    return [...back, ...devs.filter((d) => !back.includes(d))].map((d) => ({ deviceId: { exact: d.deviceId } }));
+  });
+
+  for (const next of tries) {
+    let list;
+    try { list = await next(); } catch (e) { lastErr = e; continue; }
+    for (const constraints of [].concat(list)) {
+      let s = null;
+      try {
+        s = await navigator.mediaDevices.getUserMedia({ audio: false, video: constraints });
+        if (!alive()) return s.getTracks().forEach((tr) => tr.stop()); // 启动过程中已关闭或重启
+        video.srcObject = s;
+        video.play().catch(() => {});
+        await waitForFrames(video, FRAME_TIMEOUT);
+        if (!alive()) return s.getTracks().forEach((tr) => tr.stop());
+        stream = s;
+        shutter.disabled = false;
+        root.querySelector('.cam-msg').hidden = true;
+        return;
+      } catch (e) {
+        s?.getTracks().forEach((tr) => tr.stop());
+        if (video.srcObject === s) video.srcObject = null;
+        if (!alive()) return;
+        lastErr = e;
+        console.warn('[camera]', e?.name, e?.message, constraints);
+        if (isDenied(e)) return showMsg('denied', e.name); // 权限问题，换约束也没用
+      }
+    }
   }
+  showMsg('unavailable', lastErr?.name || 'Error');
+}
+
+/** 等到 video 真正有画面（videoWidth > 0），超时则抛错 */
+function waitForFrames(video, ms) {
+  return new Promise((resolve, reject) => {
+    const evs = ['loadedmetadata', 'loadeddata', 'playing', 'resize'];
+    const done = (ok) => {
+      clearTimeout(timer);
+      evs.forEach((ev) => video.removeEventListener(ev, check));
+      ok ? resolve() : reject(Object.assign(new Error('no video frames'), { name: 'NoFramesError' }));
+    };
+    const check = () => { if (video.videoWidth > 0) done(true); };
+    const timer = setTimeout(() => done(video.videoWidth > 0), ms);
+    evs.forEach((ev) => video.addEventListener(ev, check));
+    check();
+  });
 }
 
 function stop() {
+  seq++;
   stream?.getTracks().forEach((tr) => tr.stop());
   stream = null;
   const v = root?.querySelector('.cam-video');
   if (v) v.srcObject = null;
 }
 
-function showMsg(kind) {
+const isAndroid = () => /Android/i.test(navigator.userAgent);
+const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function showMsg(kind, code) {
   const box = root.querySelector('.cam-msg');
   root.querySelector('.cam-shutter').disabled = true;
   root.querySelector('.cam-guide').hidden = true;
   root.querySelector('.cam-hint').hidden = true;
+  const key = kind !== 'denied' ? 'cam.unavailable'
+    : isAndroid() ? 'cam.deniedAndroid' : isIOS() ? 'cam.denied' : 'cam.deniedOther';
   box.innerHTML = `
     <div class="cam-msg-ic">${svg('alert')}</div>
-    <p>${esc(t(kind === 'denied' ? 'cam.denied' : 'cam.unavailable'))}</p>
+    <p>${esc(t(key))}</p>
+    ${code ? `<p class="cam-msg-code">${esc(code)}</p>` : ''}
     <div class="cam-msg-btns">
       <button class="btn primary" data-cam="system">${svg('camera')}${esc(t('cam.system'))}</button>
       <button class="btn" data-cam="album">${svg('album')}${esc(t('cam.albumLong'))}</button>

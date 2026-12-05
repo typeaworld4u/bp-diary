@@ -535,6 +535,7 @@ body.cam-open { overflow: hidden; }
 }
 .cam-msg[hidden] { display: none; }
 .cam-msg p { margin: 8px 0 16px; font-size: 15px; line-height: 1.5; color: rgba(255,255,255,.88); }
+.cam-msg p.cam-msg-code { margin: -8px 0 14px; font-size: 12px; color: rgba(255,255,255,.45); font-family: ui-monospace, monospace; }
 .cam-msg-ic .ic { width: 34px; height: 34px; color: #ffb340; }
 .cam-msg-btns { display: grid; gap: 10px; }
 .cam-msg .btn { justify-content: center; width: 100%; }
