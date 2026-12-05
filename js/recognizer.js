@@ -675,6 +675,18 @@ function groupDigits(blobs, mask, maskW) {
       const c = classify(nb, mask, maskW);
       if (c.conf >= d.conf) Object.assign(d, c);
     }
+    // 三位数的百位只能是 1（或 2）：斜体没校正时 “1” 的外接框变宽，会被按七段采样读成 2/7 等。
+    // 百位明显比后两位窄时按 “1” 重新判断
+    if (digits.length === 3 && digits[0].digit !== 1) {
+      const d0 = digits[0], ow = (digits[1].w + digits[2].w) / 2;
+      if (d0.w < 0.62 * ow && d0.h >= 0.88 * maxH) {
+        const top = regionFill(mask, maskW, d0.x0, d0.x1 + 1, d0.y0, d0.y0 + d0.h * 0.45);
+        const bot = regionFill(mask, maskW, d0.x0, d0.x1 + 1, d0.y0 + d0.h * 0.55, d0.y1 + 1);
+        const cost = (1 - clamp01((top - 0.15) / 0.35)) + (1 - clamp01((bot - 0.15) / 0.35));
+        const conf = clamp01(1 - cost / 1.5);
+        if (conf >= 0.5) Object.assign(d0, { digit: 1, cost, conf: Math.min(conf, 0.85), segs: null });
+      }
+    }
     const str = digits.map((d) => d.digit).join('');
     const x0 = Math.min(...digits.map((d) => d.x0)), x1 = Math.max(...digits.map((d) => d.x1));
     const y0 = Math.min(...digits.map((d) => d.y0)), y1 = Math.max(...digits.map((d) => d.y1));
@@ -914,6 +926,7 @@ function analyzeRegion(reg, wantDebug, scales = DIGIT_SCALES, isStrong = null) {
 
 const PULSE_FRACS = [0.45, 0.55, 0.65, 0.75, 0.9]; // 脉搏字高相对收缩压字高的假设
 const PULSE_BAND_TOPS = [0.05, 0.25]; // 脉搏条带上沿：舒张压下边缘再往下（相对舒张压字高）
+const PULSE_KS = [SAUVOLA_K, 0.05]; // 脉搏常更淡：两次识别都没读出脉搏时，再用更敏感的阈值试一次
 
 /**
  * 脉搏二次识别：脉搏字小、常比上两行淡，整屏统一阈值时容易缺笔段。
@@ -931,7 +944,8 @@ function refinePulse(reg, best) {
   const colR = Math.max(S.x1, Dn.x1);
   const cands = [];
   // 条带上沿试两档：紧贴舒张压，或再往下一点（避开紧贴舒张压下方的 “mmHg” 等小字，它们会与脉搏粘连）
-  for (const top of PULSE_BAND_TOPS) {
+  for (const kk of PULSE_KS) for (const top of PULSE_BAND_TOPS) {
+    if (kk !== PULSE_KS[0] && (P || cands.length)) break;
     const by0 = Math.max(0, Math.floor(Dn.y1 + top * Dn.h)), by1 = Math.min(h, Math.ceil(Dn.y1 + 1.35 * Dn.h));
     if (by1 - by0 < 0.36 * S.h) continue;
     const xa = colR - 2.2 * S.h, xb = colR + 0.4 * S.h;
@@ -956,7 +970,9 @@ function refinePulse(reg, best) {
     };
     for (const f of PULSE_FRACS) {
       const Dp = f * SH;
-      const mask = sauvola(g, ii, bw, bh, Math.max(9, Math.round(0.5 * Dp)) | 1, SAUVOLA_K, dark);
+      const raw = sauvola(g, ii, bw, bh, Math.max(9, Math.round(0.5 * Dp)) | 1, kk, dark);
+      // 脉搏常紧贴屏幕下沿/右沿：先去掉长直线，否则数字和边框连成一个贴边大块，被当成边框整体删掉
+      const mask = removeLongRuns(raw, bw, bh, Math.round(1.3 * Dp), Math.round(1.6 * Dp));
       const cleaned = cleanMask(mask, bw, bh);
       if (!cleaned) continue;
       const r = decode(applyShear(cleaned, bw, bh, s), Dp);
@@ -967,7 +983,7 @@ function refinePulse(reg, best) {
         if (ph < 0.36 * SH || ph > 1.15 * SH) continue;
         if (p.x1 > colRb + 0.3 * SH || p.x1 < colRb - 0.8 * SH) continue;
         if (r.blobs.some((b) => b.h > 1.5 * ph && Math.abs(b.y0 - p.y0) < 0.25 * ph && b.x0 < p.x1 && b.x1 > p.x0)) continue;
-        cands.push({ ...back(p), value: p.value, len: p.len, conf: p.conf, digits: p.digits.map(back), view: `${top}/${f}` });
+        cands.push({ ...back(p), value: p.value, len: p.len, conf: p.conf, digits: p.digits.map(back), view: `${top}/${f}/${kk}` });
       }
     }
   }
