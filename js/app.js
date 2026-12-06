@@ -428,7 +428,8 @@ function exportJSON() {
 
 async function importJSON(file) {
   try {
-    const data = JSON.parse(await file.text());
+    let data;
+    try { data = JSON.parse(await file.text()); } catch { throw new Error(t('import.badFormat')); }
     const list = Array.isArray(data) ? data : data.records;
     if (!Array.isArray(list)) throw new Error(t('import.badFormat'));
     const valid = list.filter((r) => r && Number.isFinite(r.time) && Number.isFinite(r.sys) && Number.isFinite(r.dia));
@@ -1073,6 +1074,9 @@ $('#filePick').addEventListener('change', (e) => {
   if (files?.length) startImport(files);
   e.target.value = '';
 });
+// 安卓的文件选择器按 MIME 类型过滤，很多机型把下载的 .json 记成 application/octet-stream，
+// 备份文件会变灰、点不动：安卓上不加类型过滤，选中后由 importJSON 校验内容
+if (/Android/i.test(navigator.userAgent)) $('#jsonPick').removeAttribute('accept');
 $('#jsonPick').addEventListener('change', (e) => {
   const f = e.target.files?.[0];
   if (f) importJSON(f);
