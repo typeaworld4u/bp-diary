@@ -1074,9 +1074,12 @@ $('#filePick').addEventListener('change', (e) => {
   if (files?.length) startImport(files);
   e.target.value = '';
 });
-// 安卓的文件选择器按 MIME 类型过滤，很多机型把下载的 .json 记成 application/octet-stream，
-// 备份文件会变灰、点不动：安卓上不加类型过滤，选中后由 importJSON 校验内容
-if (/Android/i.test(navigator.userAgent)) $('#jsonPick').removeAttribute('accept');
+// 安卓上的备份文件选择：
+// - 只写 application/json 时，很多机型把下载的 .json 记成 application/octet-stream，文件变灰选不了；
+// - 不写或写多个类型时，Chrome 会在选择器里加"拍照"并先申请相机权限，
+//   在桌面安装的应用里这一步可能静默失败，导致选择器根本不弹出。
+// 所以只给一个非图片的通配类型：两种 MIME 都能选，也不会牵扯相机。选中后由 importJSON 校验内容。
+if (/Android/i.test(navigator.userAgent)) $('#jsonPick').setAttribute('accept', 'application/*');
 $('#jsonPick').addEventListener('change', (e) => {
   const f = e.target.files?.[0];
   if (f) importJSON(f);
