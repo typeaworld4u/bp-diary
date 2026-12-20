@@ -1,9 +1,9 @@
 /* ==========================================================================
    血压日记 / BP Diary — 样式
-   设计：中性灰底 + 蓝色强调主按钮；数据色（收缩压红 / 舒张压蓝 / 脉搏紫）只用于标识，
+   设计：中性灰底 + 墨黑主按钮；数据色（收缩压红 / 舒张压蓝 / 脉搏紫）只用于标识，
    文字一律用文本色；状态色（正常/偏高…）只用于分级徽章与刻度条。
    ========================================================================== */
-/* 视觉语言参考 BoardUI（boardui.com）：中性灰阶 + 蓝色强调、10px 控件圆角、极轻阴影、
+/* 视觉语言参考 BoardUI（boardui.com）：中性灰阶 + 墨黑强调、10px 控件圆角、极轻阴影、
    描边分隔的卡片、胶囊分段控件、面积图。只移植设计令牌与样式，不引入依赖。 */
 :root {
   color-scheme: light;
@@ -18,9 +18,9 @@
   --text-3: #8f8f8f;
   --ink: #121212;          /* neutral-925：toast 等深色浮层 */
   --ink-text: #ffffff;
-  --accent: #2b7bff;       /* accent-500 */
-  --accent-press: #1f63e6; /* accent-600 */
-  --accent-soft: #e8f1ff;
+  --accent: #121212;       /* 强调色：墨黑（neutral-925），把颜色留给数据 */
+  --accent-press: #2e2e2e;
+  --accent-soft: #f0f0f0;
   --accent-text: #ffffff;
   --sys: #ef4444;
   --dia: #3392ff;          /* blue-400 */
@@ -52,7 +52,7 @@
     --border: #262626; --hairline: rgba(255, 255, 255, .08);
     --text: #f5f5f5; --text-2: #a3a3a3; --text-3: #737373;
     --ink: #f5f5f5; --ink-text: #0a0a0a;
-    --accent: #3392ff; --accent-press: #2b7bff; --accent-soft: #14243d; --accent-text: #ffffff;
+    --accent: #f5f5f5; --accent-press: #d4d4d4; --accent-soft: #262626; --accent-text: #0a0a0a;
     --sys: #f87171; --dia: #4da3ff; --pulse: #a78bfa;
     --good: #4ade80; --good-bg: #12261a; --warning: #facc15; --warning-bg: #2b2410;
     --serious: #fb923c; --serious-bg: #2f1d0f; --critical: #f87171; --critical-bg: #351616;
@@ -68,7 +68,7 @@
   --border: #262626; --hairline: rgba(255, 255, 255, .08);
   --text: #f5f5f5; --text-2: #a3a3a3; --text-3: #737373;
   --ink: #f5f5f5; --ink-text: #0a0a0a;
-  --accent: #3392ff; --accent-press: #2b7bff; --accent-soft: #14243d; --accent-text: #ffffff;
+  --accent: #f5f5f5; --accent-press: #d4d4d4; --accent-soft: #262626; --accent-text: #0a0a0a;
   --sys: #f87171; --dia: #4da3ff; --pulse: #a78bfa;
   --good: #4ade80; --good-bg: #12261a; --warning: #facc15; --warning-bg: #2b2410;
   --serious: #fb923c; --serious-bg: #2f1d0f; --critical: #f87171; --critical-bg: #351616;
@@ -124,7 +124,7 @@ main { max-width: 640px; margin: 0 auto; padding: 6px 16px 0; }
 .section-title { margin: 22px 4px 8px; font-size: 13px; font-weight: 500; color: var(--text-2); }
 .section-title:first-child { margin-top: 6px; }
 .row-title { display: flex; align-items: center; justify-content: space-between; }
-.link { border: 0; background: none; padding: 4px 0 4px 8px; color: var(--accent); font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 2px; }
+.link { border: 0; background: none; padding: 4px 0 4px 8px; color: var(--text-2); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 2px; }
 .link .ic { width: 16px; height: 16px; }
 .footnote { margin: 12px 0 0; font-size: 12px; color: var(--text-3); line-height: 1.5; }
 .caption { text-align: center; font-size: 13px; color: var(--text-2); margin: -2px 0 14px; }
@@ -154,7 +154,7 @@ main { max-width: 640px; margin: 0 auto; padding: 6px 16px 0; }
   justify-self: center;
   width: 58px; height: 58px; border-radius: 20px;
   background: var(--accent); color: var(--accent-text);
-  box-shadow: var(--btn-hi), 0 6px 18px -4px color-mix(in srgb, var(--accent) 55%, transparent), 0 2px 4px rgba(0, 0, 0, .08);
+  box-shadow: var(--btn-hi), var(--shadow-l);
   transform: translateY(-16px);
   display: grid; place-items: center; padding: 0;
   transition: transform .15s ease;
@@ -339,7 +339,7 @@ table.data th { color: var(--text-3); font-weight: 600; font-size: 12px; }
 .switch input { opacity: 0; width: 100%; height: 100%; margin: 0; position: absolute; z-index: 1; cursor: pointer; }
 .switch span { position: absolute; inset: 0; border-radius: 16px; background: var(--surface-3); transition: .2s; }
 .switch span::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(0, 0, 0, .22); transition: .2s; }
-.switch input:checked + span { background: var(--accent); }
+.switch input:checked + span { background: var(--good); }
 .switch input:checked + span::after { transform: translateX(20px); }
 
 /* ---------- 弹层（识别确认 / 编辑） ---------- */
@@ -418,12 +418,12 @@ table.data th { color: var(--text-3); font-weight: 600; font-size: 12px; }
 .group.form .note.ok { color: var(--good); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
 .chips button { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 6px 12px; font-size: 13px; color: var(--text-2); font-weight: 500; box-shadow: 0 1px 2px rgba(0, 0, 0, .05); }
-.chips button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); box-shadow: none; }
+.chips button.on { border-color: var(--accent); color: var(--accent-text); background: var(--accent); box-shadow: none; }
 
 .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 90px 0; color: var(--text-2); font-size: 15px; }
 .scan-anim { width: 76px; height: 76px; border-radius: 22px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm); display: grid; place-items: center; position: relative; overflow: hidden; color: var(--text); }
 .scan-anim .ic { width: 34px; height: 34px; stroke-width: 1.6; }
-.scan-anim::after { content: ""; position: absolute; left: 10px; right: 10px; height: 2px; border-radius: 1px; background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: scan 1.4s ease-in-out infinite alternate; }
+.scan-anim::after { content: ""; position: absolute; left: 10px; right: 10px; height: 2px; border-radius: 1px; background: var(--sys); box-shadow: 0 0 10px var(--sys); animation: scan 1.4s ease-in-out infinite alternate; }
 @keyframes scan { from { top: 14px; } to { top: 60px; } }
 
 .debug { margin: 6px 0 14px; font-size: 12px; color: var(--text-2); word-break: break-word; }
@@ -571,7 +571,7 @@ body.cam-open { overflow: hidden; }
 .topbar-in { max-width: 608px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
 .add-btn {
   width: 38px; height: 38px; border-radius: 50%; border: 0; flex: none; display: grid; place-items: center;
-  background: var(--accent); color: var(--accent-text); box-shadow: var(--btn-hi), 0 2px 6px -1px color-mix(in srgb, var(--accent) 50%, transparent);
+  background: var(--accent); color: var(--accent-text); box-shadow: var(--btn-hi), 0 2px 6px rgba(0, 0, 0, .14);
   transition: transform .15s;
 }
 .add-btn .ic { width: 22px; height: 22px; stroke-width: 2.2; transition: transform .2s; }
