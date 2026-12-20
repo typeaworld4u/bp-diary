@@ -59,7 +59,7 @@ export function lineChart(host, opt) {
 
   // 网格与 y 轴刻度
   for (const v of niceTicks(yMin, yMax, step)) {
-    el('line', { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), class: 'grid' }, svg);
+    el('line', { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), class: v === yMin ? 'grid base' : 'grid' }, svg);
     const t = el('text', { x: m.l - 6, y: Y(v) + 4, class: 'tick', 'text-anchor': 'end' }, svg);
     t.textContent = v;
   }
@@ -79,14 +79,23 @@ export function lineChart(host, opt) {
     const t = el('text', { x: W - m.r + 4, y: Y(r.value) + 4, class: 'ref-label', 'text-anchor': 'start' }, svg);
     t.textContent = r.label;
   }
-  // 折线与点
-  for (const s of opt.series) {
+  // 面积渐变 + 折线 + 点（面积图样式参考 BoardUI Area chart）
+  const defs = el('defs', {}, svg);
+  const uid = `g${Math.random().toString(36).slice(2, 8)}`;
+  for (const [si, s] of opt.series.entries()) {
     const pts = data.filter((d) => d[s.key] != null);
     if (pts.length > 1) {
-      el('path', { d: pts.map((d, i) => `${i ? 'L' : 'M'}${X(d.time).toFixed(1)},${Y(d[s.key]).toFixed(1)}`).join(''), class: 'line', stroke: s.color }, svg);
+      const line = pts.map((d, i) => `${i ? 'L' : 'M'}${X(d.time).toFixed(1)},${Y(d[s.key]).toFixed(1)}`).join('');
+      const gid = `${uid}-${si}`;
+      const g = el('linearGradient', { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+      el('stop', { offset: '0%', 'stop-color': s.color, 'stop-opacity': opt.series.length > 1 ? 0.16 : 0.22 }, g);
+      el('stop', { offset: '100%', 'stop-color': s.color, 'stop-opacity': 0 }, g);
+      const base = Y(yMin).toFixed(1);
+      el('path', { d: `${line}L${X(pts[pts.length - 1].time).toFixed(1)},${base}L${X(pts[0].time).toFixed(1)},${base}Z`, class: 'area', fill: `url(#${gid})` }, svg);
+      el('path', { d: line, class: 'line', stroke: s.color }, svg);
     }
-    if (pts.length <= 60) {
-      for (const d of pts) el('circle', { cx: X(d.time), cy: Y(d[s.key]), r: 4, fill: s.color, class: 'dot' }, svg);
+    if (pts.length <= 40) {
+      for (const d of pts) el('circle', { cx: X(d.time), cy: Y(d[s.key]), r: 3, fill: s.color, class: 'dot' }, svg);
     }
   }
 
