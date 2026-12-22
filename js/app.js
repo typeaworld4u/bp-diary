@@ -2,8 +2,9 @@ import * as db from './db.js';
 import { recognize, LIMITS } from './recognizer.js';
 import { readPhotoTime } from './exif.js';
 import { loadImage, shrinkImage, imageToData, makeThumb, photoKey, rotateImage } from './image.js';
-import { classify, LEVELS, fmtDate, fmtTime, fmtDateTime, dayTitle, dayShort, toLocalInput, fromLocalInput, stats } from './bp.js';
-import { lineChart } from './chart.js';
+import { classify, LEVELS, fmtDate, fmtTime, fmtDateTime, fmtMonthDay, dayTitle, dayShort, toLocalInput, fromLocalInput, stats } from './bp.js';
+import { lineChart, doseChart } from './chart.js';
+import { dateKey, addDays, slotTime, slotsFor, currentSlots, mergeTimes, summarize, lastDoseBefore, reminderTimes, cleanMed, cleanDose, buildICS } from './meds.js';
 import { t, lang, getLangPref, setLangPref, applyDocument } from './i18n.js';
 import { openCamera } from './camera.js';
 import './version.js';
@@ -26,8 +27,11 @@ const prefs = {
 const state = {
   tab: 'home',
   records: [],
+  meds: [],   // 用药计划
+  doses: [],  // 服药记录
   range: prefs.get('range', 30),
   showTable: false,
+  showDoseTable: false,
 };
 
 const TABS = ['home', 'history', 'trends', 'settings'];
@@ -50,6 +54,9 @@ const ICONS = {
   chart: '<path d="M4 19h16"/><path d="M5 15l4-4 4 3 6-7"/>',
   list: '<path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
+  pill: '<rect x="2.5" y="8" width="19" height="8" rx="4" transform="rotate(-45 12 12)"/><path d="M9.2 9.2l5.6 5.6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  back: '<path d="M15 6l-6 6 6 6"/>',
   more: '<circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/>',
 };
@@ -116,8 +123,10 @@ function timeSourceNote(src) {
 const errText = (e) => (e?.code ? t(e.code) : e?.message || String(e));
 
 async function reload() {
-  state.records = await db.getAll();
+  [state.records, state.meds, state.doses] = await Promise.all([db.getAll(), db.meds.getAll(), db.doses.getAll()]);
+  state.meds.sort((a, b) => a.createdAt - b.createdAt);
 }
+const hasData = () => state.records.length + state.meds.length + state.doses.length > 0;
 
 // ---------------------------------------------------------------------------
 // 识别：优先放到后台线程（Web Worker），不支持时退回主线程
@@ -199,6 +208,7 @@ function renderHome() {
     : '';
   if (!recs.length) {
     view.innerHTML = `${hint}
+      <div id="medCard">${medCardHtml()}</div>
       ${emptyState('camera', t('home.emptyTitle'), t('home.emptyDesc'), `
         <div class="stack">
           <button class="btn primary" data-act="pick">${icon('camera')}${esc(t('home.pick'))}</button>
@@ -219,6 +229,7 @@ function renderHome() {
   const ws = stats(week);
   view.innerHTML = `${hint}
     ${readingCard(last, { eyebrow: t('home.latest'), clickable: true })}
+    <div id="medCard">${medCardHtml()}</div>
 
     <div class="section-title">${esc(t('home.week'))}</div>
     ${ws ? `<div class="tiles">
@@ -247,6 +258,230 @@ function rowHtml(r) {
 }
 
 // ---------------------------------------------------------------------------
+// 用药：首页卡片、按天补记、药品编辑、日历提醒
+// ---------------------------------------------------------------------------
+function slotHtml(s, now, today) {
+  const r = s.rec;
+  const late = s.date !== today && today;
+  const status = r?.status === 'taken' ? `<span class="ok">${icon('check')}${esc(t('med.takenAt', { time: fmtTime(r.time) }))}</span>`
+    : r ? esc(t('med.skipped')) : s.planTime <= now ? esc(t('med.notLogged')) : '';
+  const data = `data-slot="${esc(s.id)}" data-date="${s.date}"`;
+  return `<div class="med-row">
+    <button class="med-main" data-act="dose-open" ${data}>
+      <span class="med-at num">${s.plan}</span>
+      <span class="med-info"><span class="med-name">${esc(s.name)}${s.amount ? ` <small>${esc(s.amount)}</small>` : ''}</span>
+      ${late || status ? `<span class="med-sub">${late ? `${esc(t('med.lateLastNight'))} · ` : ''}${status}</span>` : ''}</span>
+    </button>
+    ${r ? '' : `<button class="btn med-take" data-act="${s.date === dateKey(now) || late ? 'dose-take' : 'dose-open'}" ${data} aria-label="${esc(`${t('med.take')} ${s.plan} ${s.name}`)}">${esc(t('med.take'))}</button>`}
+  </div>`;
+}
+
+let medCardShown = '';
+function medCardHtml() {
+  if (!state.meds.length) return (medCardShown = '');
+  const now = Date.now();
+  const slots = currentSlots(now, state.meds, state.doses);
+  return (medCardShown = `<section class="card med-card">
+    <div class="card-head"><h2>${esc(t('med.today'))}</h2><button class="link" data-act="med-day">${esc(t('med.backfill'))}${icon('chevron')}</button></div>
+    ${slots.length ? slots.map((s) => slotHtml(s, now, dateKey(now))).join('') : `<p class="muted small med-none">${esc(t('med.dayEmpty'))}</p>`}
+  </section>`);
+}
+
+/** 首页一直开着时，到点或跨过零点后更新“未记录”和日期；内容没变就不动 */
+function refreshMedCard() {
+  const host = $('#medCard');
+  if (!host || document.hidden) return;
+  const prev = medCardShown, html = medCardHtml();
+  if (html !== prev) host.innerHTML = html;
+}
+
+const findSlot = (el) => slotsFor(el.dataset.date, state.meds, state.doses).find((s) => s.id === el.dataset.slot);
+
+async function saveDose(slot, status, time) {
+  const { id, medId, name, amount, date, plan, rec } = slot;
+  await db.doses.put({ ...rec, id, medId, name, amount, date, plan, status, time });
+  db.requestPersist();
+  await reload();
+  render();
+}
+
+async function takeDose(el) {
+  const slot = findSlot(el);
+  if (!slot || slot.rec) return;
+  el.disabled = true;
+  const now = Date.now();
+  await saveDose(slot, 'taken', now);
+  if (!sheet.hidden) openMedDay(slot.date);
+  toast(t('med.logged', { time: fmtTime(now) }));
+}
+
+/** 某一天的用药，可前后翻日期补记 */
+function openMedDay(date = dateKey(Date.now())) {
+  const now = Date.now(), today = dateKey(now);
+  const slots = slotsFor(date, state.meds, state.doses);
+  current = { medDay: date };
+  openSheet();
+  sheetFrame({
+    title: t('med.dayTitle'),
+    left: `<button class="btn ghost" data-act="sheet-cancel">${esc(t('close'))}</button>`,
+    body: `<div class="day-nav">
+        <button class="icon-btn" data-act="med-day-go" data-date="${addDays(date, -1)}" aria-label="${esc(t('med.prevDay'))}">${icon('back')}</button>
+        <span>${esc(dayTitle(slotTime(date)))}</span>
+        <button class="icon-btn" data-act="med-day-go" data-date="${addDays(date, 1)}" aria-label="${esc(t('med.nextDay'))}" ${date >= today ? 'disabled' : ''}>${icon('chevron')}</button>
+      </div>
+      <div class="card med-card">${slots.length ? slots.map((s) => slotHtml(s, now)).join('') : `<p class="muted small med-none">${esc(t('med.dayEmpty'))}</p>`}</div>`,
+  });
+}
+
+/** 一次服药：改状态、改实际时间、清除 */
+function openDose(slot, status = slot.rec?.status || 'taken') {
+  const back = current?.medDay || current?.back || null;
+  // 今天的默认填现在；补记以前的默认填计划时间，由用户核对后保存
+  const time = slot.rec?.time || (slot.date === dateKey(Date.now()) ? Date.now() : slot.planTime);
+  current = { dose: slot, status, back };
+  openSheet();
+  sheetFrame({
+    title: t('med.doseTitle'),
+    left: `<button class="btn ghost" data-act="dose-back">${esc(t('cancel'))}</button>`,
+    body: `<div class="group detail-info">
+        <div class="item kv"><span class="k">${esc(t('med.drug'))}</span><span class="v wrap">${esc([slot.name, slot.amount].filter(Boolean).join(' '))}</span></div>
+        <div class="item kv"><span class="k">${esc(t('med.plan'))}</span><span class="v num">${slot.date} ${slot.plan}</span></div>
+      </div>
+      <div class="segmented dose-status" role="radiogroup" aria-label="${esc(t('med.status'))}">
+        ${['taken', 'skipped'].map((v) => `<button role="radio" data-act="dose-status" data-v="${v}" class="${status === v ? 'active' : ''}" aria-checked="${status === v}">${esc(t('med.' + v))}</button>`).join('')}
+      </div>
+      <div class="group form" id="doseTime" ${status === 'skipped' ? 'hidden' : ''}>
+        <label class="item"><span class="lab">${esc(t('med.actual'))}</span><input type="datetime-local" data-med="time" value="${toLocalInput(time)}"></label>
+      </div>
+      <p class="err" id="formErr" role="alert" hidden></p>
+      ${slot.rec ? `<button class="btn ghost danger block" data-act="dose-clear">${esc(t('med.clear'))}</button>` : ''}`,
+    foot: `<button class="btn primary" data-act="dose-save">${esc(t('save'))}</button>`,
+  });
+}
+
+function closeDose() {
+  const back = current?.back;
+  if (back) openMedDay(back); else closeSheet();
+}
+
+async function saveDoseForm() {
+  const { dose: slot, status } = current;
+  let time = null;
+  if (status === 'taken') {
+    time = fromLocalInput(sheet.querySelector('[data-med="time"]').value);
+    if (!time) return showErr(t('err.doseTime'));
+    if (time > Date.now()) return showErr(t('err.doseFuture'));
+    if (Math.abs(time - slot.planTime) > 86400e3) return showErr(t('err.doseFar'));
+    // 只改状态、没动时间时，保留原来精确到秒的时间
+    if (slot.rec?.time && toLocalInput(slot.rec.time) === toLocalInput(time)) time = slot.rec.time;
+  }
+  await saveDose(slot, status, time);
+  closeDose();
+  toast(t('saved'));
+}
+
+function openMed(med = null) {
+  current = { med, draft: { name: med?.name || '', amount: med?.amount || '', times: med ? med.times.map((x) => x.at) : ['08:00'] } };
+  openSheet();
+  renderMed();
+  if (!med) setTimeout(() => sheet.querySelector('[data-med="name"]')?.focus(), 250);
+}
+
+function readMed() {
+  const v = (k) => sheet.querySelector(`[data-med="${k}"]`).value.trim();
+  current.draft = { name: v('name'), amount: v('amount'), times: [...sheet.querySelectorAll('[data-med="at"]')].map((i) => i.value) };
+  return current.draft;
+}
+
+const medTimesHtml = (times) => times.map((at, i) => `<div class="item"><input type="time" class="num" data-med="at" value="${esc(at)}" aria-label="${esc(t('med.times'))}">
+    ${times.length > 1 ? `<button class="icon-btn" data-act="med-time-del" data-i="${i}" aria-label="${esc(t('med.removeTime'))}">${icon('close')}</button>` : ''}</div>`).join('')
+  + (times.length < 6 ? `<button class="item tap med-add" data-act="med-time-add">${icon('plus')}<span>${esc(t('med.addTime'))}</span></button>` : '');
+
+/** 增删时间：只重画时间列表，不碰药名输入框，以免打断正在进行的输入 */
+function changeMedTimes(edit) {
+  const { times } = readMed();
+  edit(times);
+  sheet.querySelector('.med-times').innerHTML = medTimesHtml(times);
+}
+// iOS 上空的时间框什么都不显示，所以新加的时间先给一个常用值
+const nextMedTime = (times) => ['20:00', '12:00', '08:00', '22:00', '16:00', '06:00'].find((x) => !times.includes(x)) || '';
+
+function renderMed() {
+  const { med, draft } = current;
+  sheetFrame({
+    title: t(med ? 'med.edit' : 'med.add'),
+    body: `<div class="group form">
+        <label class="item"><span class="lab">${esc(t('med.name'))}</span><input type="text" data-med="name" maxlength="40" value="${esc(draft.name)}" placeholder="${esc(t('med.namePh'))}"></label>
+        <label class="item"><span class="lab">${esc(t('med.amount'))}</span><input type="text" data-med="amount" maxlength="40" value="${esc(draft.amount)}" placeholder="${esc(t('med.amountPh'))}"></label>
+      </div>
+      <div class="section-title">${esc(t('med.times'))}</div>
+      <div class="group med-times">${medTimesHtml(draft.times)}</div>
+      <p class="err" id="formErr" role="alert" hidden></p>
+      ${med ? `<button class="btn ghost danger block" data-act="med-delete">${esc(t('med.delete'))}</button>` : ''}`,
+    foot: `<button class="btn primary" data-act="med-save">${esc(t('save'))}</button>`,
+  });
+}
+
+async function saveMed() {
+  const { med } = current;
+  const { name, amount, times } = readMed();
+  if (!name) return showErr(t('err.medName'));
+  const list = times.filter(Boolean);
+  if (!list.length) return showErr(t('err.medTime'));
+  await db.meds.put({ ...med, name, amount, times: mergeTimes(med?.times || [], list, med?.id, state.doses, dateKey(Date.now())) });
+  db.requestPersist();
+  await reload();
+  closeSheet();
+  render();
+  toast(t('saved'));
+}
+
+// --- 日历提醒 ---
+/** 导出时的内容指纹：时间（以及选择显示的药名）变了，就提示更新日历 */
+const calEvents = () => reminderTimes(state.meds).map((at) => {
+  const names = state.meds.filter((m) => m.times.some((x) => x.at === at)).map((m) => [m.name, m.amount].filter(Boolean).join(' '));
+  return { at, title: prefs.get('calNames', false) ? t('cal.eventMeds', { names: names.join(t('noteSep')) }) : t('cal.eventTitle') };
+});
+const calSig = (events) => events.map((e) => (prefs.get('calNames', false) ? `${e.at} ${e.title}` : e.at)).join('|');
+
+function calStatus() {
+  const saved = prefs.get('calSig', ''), events = calEvents();
+  if (!events.length) return saved ? ['warn', t('cal.orphan')] : null;
+  if (!saved) return ['', t('cal.none')];
+  return saved === calSig(events) ? ['ok', t('cal.done', { times: events.map((e) => e.at).join(' / ') })] : ['warn', t('cal.changed')];
+}
+
+function openCalendar() {
+  const st = calStatus();
+  current = { calendar: true };
+  openSheet();
+  sheetFrame({
+    title: t('cal.title'),
+    left: `<button class="btn ghost" data-act="sheet-cancel">${esc(t('close'))}</button>`,
+    body: `<p class="muted cal-intro">${esc(t('cal.intro'))}</p>
+      <div class="group">${calEvents().map((e) => `<div class="item"><span class="num cal-at">${e.at}</span><span class="muted cal-name">${esc(e.title)}</span></div>`).join('')}</div>
+      <div class="group cal-opt"><label class="item">
+        <div class="item-main"><div>${esc(t('cal.showNames'))}</div><div class="desc">${esc(t('cal.showNamesDesc'))}</div></div>
+        <span class="switch"><input type="checkbox" data-calnames ${prefs.get('calNames', false) ? 'checked' : ''}><span></span></span>
+      </label></div>
+      ${st[0] === 'warn' ? `<div class="status-msg warn">${icon('alert')}<span>${esc(st[1])}</span></div>` : ''}
+      <button class="btn ghost block" data-act="cal-share">${esc(t('cal.share'))}</button>
+      <p class="footnote">${esc(t('cal.note1'))}</p><p class="footnote">${esc(t('cal.note2'))}</p>`,
+    foot: `<button class="btn primary" data-act="cal-add">${icon('plus')}${esc(t('cal.add'))}</button>`,
+  });
+}
+
+/** 直接下载 .ics 时系统会打开日历导入页；share 走系统分享菜单，作为备用 */
+async function exportCalendar(share) {
+  const events = calEvents();
+  const blob = new Blob([buildICS({ events })], { type: 'text/calendar;charset=utf-8' });
+  if (share) { if (!(await saveFile(t('cal.file'), blob))) return; } else downloadFile(t('cal.file'), blob);
+  prefs.set('calSig', calSig(events));
+  sheet.querySelector('.status-msg')?.remove(); // “需要更新”的提示已处理
+  if (state.tab === 'settings') render();
+}
+
+// ---------------------------------------------------------------------------
 // 历史记录
 // ---------------------------------------------------------------------------
 function renderHistory() {
@@ -270,14 +505,40 @@ function renderHistory() {
 // 趋势
 // ---------------------------------------------------------------------------
 const rangeSince = () => (state.range ? Date.now() - state.range * 86400e3 : 0);
+const rangeDoses = () => state.doses.filter((d) => d.status === 'taken' && d.time >= rangeSince()).sort((a, b) => b.time - a.time);
+
+/** 服药时间卡片：散点图 + 按计划统计 + 明细 */
+function doseCardsHtml(doses) {
+  if (!state.meds.length && !doses.length) return '';
+  const plans = reminderTimes(state.meds);
+  const sum = summarize(rangeSince(), Date.now(), state.meds, state.doses);
+  return `<div class="card">
+      <div class="card-head"><h2>${esc(t('trends.doseChart'))}</h2></div>
+      ${doses.length ? `<div class="legend">
+        <span><i class="pt"></i>${esc(t('trends.doseTaken'))}</span>
+        ${plans.length ? `<span><i class="dash"></i>${esc(t('trends.dosePlan', { times: plans.join(' / ') }))}</span>` : ''}
+      </div>
+      <div id="doseChart"></div>` : `<div class="chart-empty">${esc(t('trends.doseEmpty'))}</div>`}
+      <p class="dose-sum">${esc(t('trends.doseSum', sum))}</p>
+      ${sum.missing ? `<p class="footnote">${esc(t('trends.doseNote'))}</p>` : ''}
+    </div>
+    ${doses.length ? `<div class="card">
+      <div class="card-head"><h2>${esc(t('trends.doseTable'))}</h2><button class="link" data-act="toggle-doses">${esc(t(state.showDoseTable ? 'trends.collapse' : 'trends.expand'))}</button></div>
+      ${state.showDoseTable ? `<div class="table-wrap"><table class="data"><thead><tr><th>${esc(t('med.drug'))}</th><th>${esc(t('med.plan'))}</th><th>${esc(t('med.actualShort'))}</th></tr></thead><tbody>
+        ${doses.map((d) => `<tr><td class="drug">${esc([d.name, d.amount].filter(Boolean).join(' '))}</td><td>${d.date} ${d.plan}</td><td>${dateKey(d.time) === d.date ? '' : `${fmtMonthDay(d.time)} `}${fmtTime(d.time)}</td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+    </div>` : ''}`;
+}
 
 function renderTrends() {
   const ranges = [[7, 'trends.range7'], [30, 'trends.range30'], [90, 'trends.range90'], [0, 'trends.rangeAll']];
   const recs = state.records.filter((r) => r.time >= rangeSince());
   const st = stats(recs);
+  const doses = rangeDoses();
   const seg = `<div class="segmented" role="tablist">${ranges.map(([v, k]) => `<button role="tab" data-range="${v}" class="${state.range === v ? 'active' : ''}" aria-selected="${state.range === v}">${esc(t(k))}</button>`).join('')}</div>`;
   if (!st) {
-    view.innerHTML = `${seg}${emptyState('chart', t('trends.emptyTitle'), t('trends.emptyDesc'))}`;
+    view.innerHTML = `${seg}${doses.length ? '' : emptyState('chart', t('trends.emptyTitle'), t('trends.emptyDesc'))}${doseCardsHtml(doses)}`;
+    drawCharts(recs);
     return;
   }
   const dist = LEVELS.map((L) => ({ L, n: recs.filter((r) => classify(r.sys, r.dia)?.key === L.key).length })).filter((d) => d.n);
@@ -296,6 +557,7 @@ function renderTrends() {
       <div class="card-head"><h2>${esc(t('trends.pulseChart'))}</h2><span class="unit">${esc(t('bpm'))}</span></div>
       <div id="pulseChart"></div>
     </div>
+    ${doseCardsHtml(doses)}
     <div class="section-title">${esc(t('trends.stats'))}</div>
     <div class="tiles two">
       ${stat(t('home.avgBp'), `${st.sys}<span class="slash">/</span>${st.dia}`)}
@@ -324,14 +586,21 @@ function renderTrends() {
 function drawCharts(recs) {
   const css = getComputedStyle(document.documentElement);
   const sysC = css.getPropertyValue('--sys').trim(), diaC = css.getPropertyValue('--dia').trim(), pC = css.getPropertyValue('--pulse').trim();
-  const bp = $('#bpChart'), pc = $('#pulseChart');
+  const bp = $('#bpChart'), pc = $('#pulseChart'), dc = $('#doseChart');
+  const doses = rangeDoses(), doseC = css.getPropertyValue('--dose').trim();
+  // 几张图共用同一段日期轴，上下能对齐着看
+  const times = [...recs, ...doses].map((x) => x.time);
+  const extent = doses.length ? [times.reduce((a, b) => Math.min(a, b)), times.reduce((a, b) => Math.max(a, b))] : null;
   if (bp) lineChart(bp, {
     data: recs,
     series: [{ key: 'sys', label: t('sys'), color: sysC }, { key: 'dia', label: t('dia'), color: diaC }],
     refs: [{ value: 135, label: '135' }, { value: 85, label: '85' }],
-    unit: t('mmHg'), height: 230,
+    unit: t('mmHg'), height: 230, extent,
+    marks: doses.length ? { label: t('trends.lane'), color: doseC, times: doses.map((d) => d.time), guides: state.range === 7 } : null,
+    note: (d) => { const x = lastDoseBefore(d.time, state.doses); return x ? t('trends.lastDose', { time: (dateKey(x.time) === dateKey(d.time) ? '' : `${fmtMonthDay(x.time)} `) + fmtTime(x.time) }) : ''; },
   });
-  if (pc) lineChart(pc, { data: recs, series: [{ key: 'pulse', label: t('pulse'), color: pC }], unit: t('bpm'), height: 150, step: 10 });
+  if (pc) lineChart(pc, { data: recs, series: [{ key: 'pulse', label: t('pulse'), color: pC }], unit: t('bpm'), height: 150, step: 10, extent });
+  if (dc) doseChart(dc, { doses, plans: reminderTimes(state.meds), color: doseC, extent, planLabel: t('med.plan'), takenLabel: t('med.actualShort') });
 }
 
 // ---------------------------------------------------------------------------
@@ -348,12 +617,20 @@ async function renderSettings() {
   try { persisted = await navigator.storage?.persisted?.(); } catch {}
   const debug = prefs.get('debug', false);
   const lp = getLangPref();
+  const cal = calStatus();
   const langs = [['auto', t('settings.langAuto')], ['zh', '中文'], ['en', 'English']];
   const storage = persisted ? ['ok', t('settings.persisted')] : isStandalone ? ['ok', t('settings.standalone')] : ['warn', t('settings.volatile')];
   view.innerHTML = `
     <div class="section-title">${esc(t('settings.language'))}</div>
     <div class="segmented lang" role="radiogroup" aria-label="${esc(t('settings.language'))}">
       ${langs.map(([v, l]) => `<button role="radio" data-lang="${v}" class="${lp === v ? 'active' : ''}" aria-checked="${lp === v}">${esc(l)}</button>`).join('')}
+    </div>
+
+    <div class="section-title">${esc(t('med.section'))}</div>
+    <div class="group">
+      ${state.meds.map((m) => `<button class="item tap" data-act="med-edit" data-med="${esc(m.id)}"><div class="item-main"><div>${esc(m.name)}${m.amount ? ` <span class="muted">${esc(m.amount)}</span>` : ''}</div><div class="desc num">${m.times.map((x) => x.at).join(' / ')}</div></div>${icon('chevron', 'chev')}</button>`).join('')}
+      <button class="item tap med-add" data-act="med-add">${icon('plus')}<div class="item-main"><div>${esc(t('med.add'))}</div>${state.meds.length ? '' : `<div class="desc">${esc(t('med.empty'))}</div>`}</div></button>
+      ${cal ? `<button class="item tap" data-act="${state.meds.length ? 'calendar' : 'cal-dismiss'}"><div class="item-main"><div>${esc(t(state.meds.length ? 'cal.row' : 'cal.title'))}</div><div class="desc status ${cal[0]}">${esc(cal[1])}</div></div>${state.meds.length ? icon('chevron', 'chev') : ''}</button>` : ''}
     </div>
 
     <div class="section-title">${esc(t('settings.data'))}</div>
@@ -400,8 +677,13 @@ async function renderSettings() {
 async function saveFile(name, blob) {
   const file = new File([blob], name, { type: blob.type });
   if (isIOS && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file], title: name }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
   }
+  downloadFile(name, blob);
+  return true;
+}
+
+function downloadFile(name, blob) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -422,7 +704,7 @@ function exportCSV() {
 }
 
 function exportJSON() {
-  const payload = { app: 'bp-diary', version: 1, exportedAt: new Date().toISOString(), records: state.records };
+  const payload = { app: 'bp-diary', version: 1, exportedAt: new Date().toISOString(), records: state.records, meds: state.meds, doses: state.doses };
   saveFile(t('file.json', { date: fmtDate(Date.now()) }), new Blob([JSON.stringify(payload)], { type: 'application/json' }));
 }
 
@@ -430,15 +712,18 @@ async function importJSON(file) {
   try {
     let data;
     try { data = JSON.parse(await file.text()); } catch { throw new Error(t('import.badFormat')); }
-    const list = Array.isArray(data) ? data : data.records;
+    const list = Array.isArray(data) ? data : data?.records;
     if (!Array.isArray(list)) throw new Error(t('import.badFormat'));
+    const pick = (x, clean) => (Array.isArray(x) ? x.map(clean).filter(Boolean) : []);
+    const meds = pick(data.meds, cleanMed), doses = pick(data.doses, cleanDose); // 旧备份没有这两项
     const valid = list.filter((r) => r && Number.isFinite(r.time) && Number.isFinite(r.sys) && Number.isFinite(r.dia));
-    if (!valid.length) throw new Error(t('import.none'));
-    if (!confirm(t('import.confirm', { n: valid.length }))) return;
-    await db.bulkPut(valid);
+    const hasMeds = meds.length + doses.length > 0;
+    if (!valid.length && !hasMeds) throw new Error(t('import.none'));
+    if (!confirm(t(hasMeds ? 'import.confirmMeds' : 'import.confirm', { n: valid.length, m: meds.length, k: doses.length }))) return;
+    await db.importAll({ records: valid, meds, doses });
     await reload();
     render();
-    toast(t('import.done', { n: valid.length }));
+    toast(hasMeds ? t('import.doneAll') : t('import.done', { n: valid.length }));
   } catch (e) {
     alert(t('import.failed', { msg: e.message }));
   }
@@ -993,18 +1278,46 @@ document.addEventListener('click', async (e) => {
     case 'hide-hint': prefs.set('hideInstallHint', true); return renderHome();
     case 'toggle-table': state.showTable = !state.showTable; return renderTrends();
     case 'export-csv': return state.records.length ? exportCSV() : toast(t('noData'));
-    case 'export-json': return state.records.length ? exportJSON() : toast(t('noData'));
+    case 'export-json': return hasData() ? exportJSON() : toast(t('noData'));
     case 'export-labels': return exportLabels();
     case 'import-json': return $('#jsonPick').click();
     case 'clear':
-      if (!state.records.length) return toast(t('noData'));
-      if (confirm(t('clear.confirm1', { n: state.records.length })) && confirm(t('clear.confirm2'))) {
+      if (!hasData()) return toast(t('noData'));
+      if (confirm(t(state.meds.length + state.doses.length ? 'clear.confirmMeds' : 'clear.confirm1', { n: state.records.length, m: state.meds.length, k: state.doses.length })) && confirm(t('clear.confirm2'))) {
         await db.clearAll(); await reload(); render(); toast(t('clear.done'));
       }
       return;
     case 'sheet-cancel':
       if (queue.length > 1 && qIndex < queue.length - 1 && !confirm(t('sheet.abandon'))) return;
       return closeSheet();
+    case 'dose-take': return takeDose(el);
+    case 'dose-open': { const slot = findSlot(el); return slot && openDose(slot); }
+    case 'dose-status':
+      current.status = el.dataset.v;
+      sheet.querySelectorAll('[data-act="dose-status"]').forEach((b) => { b.classList.toggle('active', b === el); b.setAttribute('aria-checked', b === el); });
+      $('#doseTime').hidden = current.status === 'skipped';
+      $('#formErr').hidden = true;
+      return;
+    case 'dose-save': return saveDoseForm();
+    case 'dose-back': return closeDose();
+    case 'dose-clear': await db.doses.remove(current.dose.id); await reload(); render(); closeDose(); return toast(t('deleted'));
+    case 'med-day': return openMedDay();
+    case 'med-day-go': return openMedDay(el.dataset.date);
+    case 'med-add': return openMed();
+    case 'med-edit': return openMed(state.meds.find((m) => m.id === el.dataset.med));
+    case 'med-save': return saveMed();
+    case 'med-time-add': return changeMedTimes((x) => x.push(nextMedTime(x)));
+    case 'med-time-del': return changeMedTimes((x) => x.splice(Number(el.dataset.i), 1));
+    case 'med-delete':
+      if (confirm(t('med.deleteConfirm', { name: current.med.name }))) {
+        await db.meds.remove(current.med.id); await reload(); closeSheet(); render(); toast(t('deleted'));
+      }
+      return;
+    case 'calendar': return openCalendar();
+    case 'cal-dismiss': if (confirm(t('cal.dismiss'))) { prefs.set('calSig', ''); render(); } return;
+    case 'cal-add': return exportCalendar(false);
+    case 'cal-share': return exportCalendar(true);
+    case 'toggle-doses': state.showDoseTable = !state.showDoseTable; return renderTrends();
     case 'skip': return advance();
     case 'save-photo': return savePhoto();
     case 'save-edit': return saveEdit();
@@ -1094,6 +1407,12 @@ $('#camPick').addEventListener('change', (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.dataset?.pref && !sheet.contains(e.target)) { prefs.set(e.target.dataset.pref, e.target.checked); toast(t('settings.saved')); }
 });
+
+sheet.addEventListener('change', (e) => {
+  if ('calnames' in e.target.dataset) { prefs.set('calNames', e.target.checked); openCalendar(); if (state.tab === 'settings') render(); }
+});
+setInterval(refreshMedCard, 30e3);
+document.addEventListener('visibilitychange', refreshMedCard);
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeMenus();

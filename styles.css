@@ -25,6 +25,7 @@
   --sys: #ef4444;
   --dia: #3392ff;          /* blue-400 */
   --pulse: #8b5cf6;
+  --dose: #0d9488;         /* 服药（深浅色同值，与红/蓝可区分） */
   --good: #15803d;  --good-bg: #e6f6ea;
   --warning: #a16207; --warning-bg: #fef3c7;
   --serious: #c2410c; --serious-bg: #ffedd5;
@@ -610,3 +611,42 @@ html, body, .sheet-body, .sheet { scrollbar-width: none; -ms-overflow-style: non
 html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar { display: none; width: 0; height: 0; background: transparent; }
 
 .group a.item { color: inherit; text-decoration: none; }
+
+/* ---------- 用药 ---------- */
+.med-card { padding-bottom: 8px; }
+.med-card .card-head { margin-bottom: 2px; }
+.med-row { display: flex; align-items: center; gap: 10px; min-height: 60px; }
+.med-row + .med-row { border-top: 1px solid var(--hairline); }
+.med-main { flex: 1; min-width: 0; min-height: 60px; display: flex; align-items: center; gap: 14px; border: 0; background: none; padding: 8px 0; text-align: left; }
+.med-at { flex: none; font-size: 17px; font-weight: 600; letter-spacing: -.02em; }
+.med-info { min-width: 0; display: flex; flex-direction: column; }
+.med-name { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.med-name small { font-size: 13px; font-weight: 400; color: var(--text-2); }
+.med-sub { font-size: 13px; color: var(--text-2); }
+.med-sub .ok { display: inline-flex; align-items: center; gap: 4px; color: var(--good); font-weight: 500; }
+.med-sub .ic { width: 15px; height: 15px; }
+.med-take { flex: none; min-height: 44px; padding: 0 16px; font-size: 15px; }
+.med-none { margin: 0; padding: 10px 0 14px; }
+.day-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-weight: 600; }
+.day-nav .icon-btn { width: 44px; height: 44px; color: var(--text); }
+.day-nav .icon-btn:disabled { opacity: .25; }
+.dose-status { margin-top: 14px; }
+.med-times { margin-bottom: 14px; }
+.med-times input { flex: 1; min-width: 0; min-height: 32px; margin: 0; padding: 0; border: 0; background: transparent; outline: none; font-size: 20px; font-weight: 600; text-align: left; -webkit-appearance: none; appearance: none; }
+.med-times input::-webkit-date-and-time-value { text-align: left; }
+.med-times .item:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.med-times .icon-btn { width: 44px; height: 44px; margin: -8px -10px -8px 0; }
+.group .item.med-add { justify-content: flex-start; font-weight: 500; }
+.btn.ghost.danger { color: var(--critical); }
+.cal-intro { margin: 0 4px 14px; font-size: 14px; }
+.cal-at { font-size: 20px; font-weight: 600; }
+.cal-name { min-width: 0; text-align: right; font-size: 14px; overflow-wrap: anywhere; }
+.cal-opt { margin: 12px 0 14px; }
+.chart .guide { stroke-width: 1; opacity: .35; }
+.chart .plan { stroke: var(--text-3); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.chart .ref-label.lane { fill: var(--text-2); opacity: 1; }
+.chart-tip .tip-note { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--text-2); }
+.legend i.pt { width: 8px; height: 8px; border-radius: 50%; background: var(--dose); }
+.dose-sum { margin: 10px 0 0; font-size: 14px; }
+.dose-sum + .footnote { margin-top: 4px; }
+table.data td.drug { white-space: normal; overflow-wrap: anywhere; }
