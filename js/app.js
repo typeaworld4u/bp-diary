@@ -1241,6 +1241,9 @@ async function saveEdit() {
 // ---------------------------------------------------------------------------
 // 事件
 // ---------------------------------------------------------------------------
+// 禁用双击放大（iOS 26 上 touch-action: manipulation 对普通区域无效，拦截 dblclick 才行）；双指缩放保留
+document.addEventListener('dblclick', (e) => e.preventDefault());
+
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('.menu-wrap')) closeMenus();
   const el = e.target.closest('[data-tab],[data-tab-go],[data-act],[data-edit],[data-range],[data-chip],[data-lang]');
