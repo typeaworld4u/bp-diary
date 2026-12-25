@@ -23,6 +23,25 @@ const ASSETS = [
   './icons/icon-512.png',
   './icons/maskable-512.png',
   './icons/apple-touch-icon.png',
+  // v2 界面（v2/），识别、数据和用药逻辑与上面共用
+  './v2/',
+  './v2/index.html',
+  './v2/style.css',
+  './v2/manifest.webmanifest',
+  './v2/js/app.js',
+  './v2/js/core.js',
+  './v2/js/layers.js',
+  './v2/js/data.js',
+  './v2/js/plan.js',
+  './v2/js/charts.js',
+  './v2/js/pages.js',
+  './v2/js/forms.js',
+  './v2/js/capture.js',
+  './v2/js/camera.js',
+  './v2/js/recognize.js',
+  './v2/icons/icon-192.png',
+  './v2/icons/icon-512.png',
+  './v2/icons/apple-touch-icon.png',
 ];
 
 self.addEventListener('install', (e) => {
@@ -48,6 +67,6 @@ self.addEventListener('fetch', (e) => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
         return res;
       })
-      .catch(async () => (await caches.match(req, { ignoreSearch: true })) || (req.mode === 'navigate' ? caches.match('./index.html') : Response.error()))
+      .catch(async () => (await caches.match(req, { ignoreSearch: true })) || (req.mode === 'navigate' ? caches.match(/\/v2\//.test(req.url) ? './v2/index.html' : './index.html') : Response.error()))
   );
 });

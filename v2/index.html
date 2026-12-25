@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="拍一张血压计照片，自动识别读数并记录。数据仅保存在本机。">
+  <meta name="theme-color" content="#eef5f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#152528" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="血压日记">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+  <title>血压日记</title>
+</head>
+<body>
+  <div id="app">
+    <main id="view"></main>
+    <nav id="tabs" hidden></nav>
+  </div>
+  <div id="toast" role="status"></div>
+  <input type="file" id="pickPhotos" accept="image/*" multiple hidden>
+  <input type="file" id="pickCamera" accept="image/*" capture="environment" hidden>
+  <input type="file" id="pickBackup" accept="application/json,.json" hidden>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
