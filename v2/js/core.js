@@ -53,7 +53,7 @@ const ICONS = {
   list: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
   bars: '<g fill="currentColor" stroke="none"><rect x="3.5" y="12.5" width="4.6" height="7.5" rx="1.4"/><rect x="9.7" y="8.5" width="4.6" height="11.5" rx="1.4"/><rect x="15.9" y="4" width="4.6" height="16" rx="1.4"/></g>',
   camera: '<path d="M4.5 7.5h2.6l1.5-2.2a1 1 0 0 1 .8-.4h5.2a1 1 0 0 1 .8.4l1.5 2.2h2.6A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18V9a1.5 1.5 0 0 1 1.5-1.5z"/><circle cx="12" cy="13.2" r="3.6"/>',
-  sliders: '<path d="M4 7h9.5M18.5 7H20M4 17h1.5M10.5 17H20M4 12h3.5M12.5 12H20"/><circle cx="16" cy="7" r="2.1"/><circle cx="10" cy="12" r="2.1"/><circle cx="8" cy="17" r="2.1"/>',
+  sliders: '<g stroke-width="2"><path d="M3 7.5h9M18 7.5h3M3 16.5h3M12 16.5h9"/><circle cx="15" cy="7.5" r="3"/><circle cx="9" cy="16.5" r="3"/></g>',
   right: '<path d="M9 5l7 7-7 7"/>', left: '<path d="M15 5l-7 7 7 7"/>',
   check: '<path d="M5 12.8l4.6 4.7L19 7"/>',
   skip: '<path d="M6 6.2v11.6L15.5 12zM18.5 6v12"/>',
